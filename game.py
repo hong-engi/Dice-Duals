@@ -88,7 +88,7 @@ ABILITY_BARRICADE_CELL_1B = 7
 ABILITY_T2_ENHANCE_CELL_1B = 13
 ABILITY_REMOVE_CELL_1B = 19
 COMBAT_START_HAND = 4.0
-COMBAT_PRE_GAME_ENHANCE_ROLLS = 1000
+COMBAT_PRE_GAME_ENHANCE_ROLLS = 10
 COMBAT_MEET_ENHANCE_ROLLS = 0
 COMBAT_ENHANCE_ROLLS_PER_KILL = 3
 COMBAT_T2_PLUS_TIER = 2
@@ -96,6 +96,7 @@ COMBAT_MAX_ENCOUNTER_ENEMIES = 8
 STUN_SPIN_CYCLE_MS = 4500.0
 STUN_HAMMER_SWING_BASE_MS = 120
 STUN_HAMMER_HIT_HOLD_BASE_MS = 240
+STUN_HAMMER_POST_SLEEP_MS = 1000
 BARRICADE_BOUNCE_BASE_MS = 280
 BARRICADE_BOUNCE_REACH_T = 0.58
 HAMMER_HITTING_IMAGE_PATH = Path("images/effects/hammer_hitting.png")
@@ -106,7 +107,7 @@ HAMMER_IMPACT_CENTER_REF = (296.0, 778.0)
 HAMMER_PIVOT_REF = (1236.0, 473.0)
 HAMMER_IMPACT_WIDTH_REF = 450.0
 HAMMER_SWING_START_DEG = 60.0
-HAMMER_DEBUG_OVERLAY = True
+HAMMER_DEBUG_OVERLAY = False
 MARKER_REF_BOARD_SIZE = 700.0
 T2_MARKER_CENTER_REF = (671.0, 100.0)
 T2_MARKER_RADIUS_REF = 11.0
@@ -797,6 +798,7 @@ def main(*, fast: bool = False) -> int | None:
     stun_hammer_swing_ms = int(STUN_HAMMER_SWING_BASE_MS / ANIMATION_SPEED)
     stun_hammer_hit_hold_ms = int(STUN_HAMMER_HIT_HOLD_BASE_MS / ANIMATION_SPEED)
     stun_hammer_total_ms = stun_hammer_swing_ms + stun_hammer_hit_hold_ms
+    stun_hammer_post_sleep_ms = (40 if fast_mode else STUN_HAMMER_POST_SLEEP_MS)
     stun_hammer_effect: dict[str, float] | None = None
     board_game_over = False
     board_game_over_text = ""
@@ -1721,6 +1723,12 @@ def main(*, fast: bool = False) -> int | None:
             start_ms = int(stun_hammer_effect["start_ms"]) if stun_hammer_effect is not None else now_ms
             if now_ms - start_ms >= stun_hammer_total_ms:
                 stun_hammer_effect = None
+                current_phase = "StunHammerSleep"
+                phase_timer_start_ms = now_ms
+
+        if current_phase == "StunHammerSleep":
+            now_ms = pg.time.get_ticks()
+            if now_ms - phase_timer_start_ms >= stun_hammer_post_sleep_ms:
                 if not _try_begin_player_meet(now_ms):
                     current_phase = "PlayerPostMove"
                     phase_timer_start_ms = now_ms
@@ -2262,7 +2270,7 @@ def main(*, fast: bool = False) -> int | None:
             elif current_phase == "PlayerPostMove":
                 button_text = "Player Done..."
             elif current_phase == "MeetLightning":
-                button_text = "Fighting..."
+                button_text = "!!Fight!!"
             elif current_phase == "InnerMove":
                 button_text = f"{active_enemy_name} Moving..."
             elif current_phase == "BlueSleep":
@@ -2287,6 +2295,8 @@ def main(*, fast: bool = False) -> int | None:
                 button_text = "Place Barricade"
             elif current_phase == "StunHammer":
                 button_text = "Smash!"
+            elif current_phase == "StunHammerSleep":
+                button_text = "..."
             elif current_phase == "RollResultDelay":
                 button_text = str(last_total or "")
             elif is_resolving:

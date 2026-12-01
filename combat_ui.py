@@ -81,6 +81,12 @@ ENEMY_ATTACK_RANGE: Dict[str, int] = {
     "archer": 3,
     "mage": 4,
 }
+DRAG_PROMOTE_UPWARD_PX = 120
+DRAG_PREVIEW_MAX_LIFT_PX = 96
+DRAG_CANCEL_CLICK_UPWARD_PX = 16
+DRAG_ENEMY_OVERLAY_ALPHA = 140
+ATTACK_ANIM_MELEE_MS = 260
+ATTACK_ANIM_PROJECTILE_MS = 320
 
 
 def _tier_color(tier_idx: int) -> Tuple[int, int, int]:
@@ -284,6 +290,7 @@ class CombatUI:
         self.drag_card_mouse_pos: Tuple[int, int] = (0, 0)
         self.drag_card_start_pos: Tuple[int, int] = (0, 0)
         self.drag_card_moved = False
+        self.drag_card_had_lift = False
         self.end_button_rect = pygame.Rect(self.width - 190, 18, 160, 48)
 
         self.enh_engine: Optional[EnhancementEngine] = None
@@ -308,6 +315,7 @@ class CombatUI:
         self.card_hover_anim: List[float] = []
         self.card_use_anims: List[Dict[str, Any]] = []
         self.enemy_remove_effects: List[Dict[str, Any]] = []
+        self.unit_visual_overrides: Dict[str, Dict[str, Any]] = {}
         self._enh_rng_backup: Optional[object] = None
 
         self.new_game()
@@ -446,6 +454,7 @@ class CombatUI:
         self.card_hover_anim = []
         self.card_use_anims = []
         self.enemy_remove_effects = []
+        self.unit_visual_overrides = {}
         self.selected_card_index = None
         self.selected_unit_key = None
         self.pending_attack = None
@@ -454,6 +463,7 @@ class CombatUI:
         self.drag_card_mouse_pos = (0, 0)
         self.drag_card_start_pos = (0, 0)
         self.drag_card_moved = False
+        self.drag_card_had_lift = False
         self.phase = "Player"
         self.game_over = False
         self.win = False
@@ -558,6 +568,138 @@ class CombatUI:
     def _enemy_attack_range(self, enemy: Enemy) -> int:
         kind = self._enemy_kind(enemy)
         return max(1, int(ENEMY_ATTACK_RANGE.get(kind, 1)))
+
+    @staticmethod
+    def _is_shield_only_block(breakdown: Dict[str, float]) -> bool:
+        return (
+            float(breakdown.get("final_damage", 0.0)) <= 0.0
+            and float(breakdown.get("shield_block", 0.0)) > 0.0
+        )
+
+    def _unit_center_for_animation(self, unit: Any) -> Optional[Tuple[float, float]]:
+        if unit is self.player:
+            (cx, cy), _ = self._player_shape()
+            return float(cx), float(cy)
+        if isinstance(unit, Enemy):
+            rect = self._enemy_rect_for(unit)
+            if rect is None:
+                return None
+            return float(rect.centerx), float(rect.centery)
+        return None
+
+    @staticmethod
+    def _projectile_color_for_attacker(attacker: Any) -> Tuple[int, int, int]:
+        if isinstance(attacker, Enemy):
+            kind = attacker.unit_id.split("_", 1)[0].lower()
+            if kind == "archer":
+                return (255, 206, 124)
+            if kind == "mage":
+                return (154, 210, 255)
+        return (255, 236, 186)
+
+    def _pump_animation_events(self) -> None:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                self.running = False
+                return
+
+    def _play_attack_animation(
+        self,
+        attacker: Any,
+        target: Any,
+        melee: bool,
+        shield_only_block: bool,
+    ) -> None:
+        if not self.running:
+            return
+        attacker_center = self._unit_center_for_animation(attacker)
+        target_center = self._unit_center_for_animation(target)
+        if attacker_center is None or target_center is None:
+            return
+
+        ax, ay = attacker_center
+        tx, ty = target_center
+        vx = tx - ax
+        vy = ty - ay
+        dist = max(1.0, math.hypot(vx, vy))
+        nx = vx / dist
+        ny = vy / dist
+
+        attacker_key = str(getattr(attacker, "unit_id", ""))
+        target_key = str(getattr(target, "unit_id", ""))
+        if not attacker_key or not target_key:
+            return
+
+        duration_ms = ATTACK_ANIM_MELEE_MS if melee else ATTACK_ANIM_PROJECTILE_MS
+        impact_t = 0.46 if melee else 0.68
+        attacker_lunge = max(16.0, min(52.0, dist * 0.18))
+        target_push = max(8.0, min(20.0, dist * 0.10))
+        flash_color = (122, 214, 255) if shield_only_block else (255, 92, 92)
+        projectile_color = self._projectile_color_for_attacker(attacker)
+
+        start_ms = float(pygame.time.get_ticks())
+        while self.running:
+            self._pump_animation_events()
+            if not self.running:
+                break
+
+            now_ms = float(pygame.time.get_ticks())
+            t = max(0.0, min(1.0, (now_ms - start_ms) / float(max(1, duration_ms))))
+            overrides: Dict[str, Dict[str, Any]] = {}
+
+            if melee:
+                if t < impact_t:
+                    p = t / impact_t
+                    move = attacker_lunge * (1.0 - ((1.0 - p) ** 2))
+                else:
+                    p = (t - impact_t) / max(1e-6, (1.0 - impact_t))
+                    move = attacker_lunge * ((1.0 - p) ** 2)
+                overrides[attacker_key] = {"dx": nx * move, "dy": ny * move}
+
+            if t >= impact_t:
+                hp = (t - impact_t) / max(1e-6, (1.0 - impact_t))
+                hp = max(0.0, min(1.0, hp))
+                push = target_push * math.sin(hp * math.pi)
+                flash_p = max(0.0, min(1.0, 1.0 - (hp / 0.42)))
+                flash_alpha = int(178 * flash_p)
+                overrides[target_key] = {
+                    "dx": nx * push,
+                    "dy": ny * push,
+                    "flash_color": flash_color,
+                    "flash_alpha": flash_alpha,
+                }
+
+            self.unit_visual_overrides = overrides
+            self._render()
+
+            if (not melee) and t < impact_t:
+                pp = max(0.0, min(1.0, t / impact_t))
+                px = ax + (vx * pp)
+                py = ay + (vy * pp)
+                pygame.draw.circle(self.screen, (*projectile_color, 84), (int(px), int(py)), 13)
+                pygame.draw.circle(self.screen, projectile_color, (int(px), int(py)), 9)
+                pygame.draw.circle(self.screen, (255, 255, 255), (int(px), int(py)), 4)
+
+            pygame.display.flip()
+            self.clock.tick(60)
+            if t >= 1.0:
+                break
+
+        self.unit_visual_overrides = {}
+
+    def _enemy_attack_with_animation(self, attacker: Enemy, target: Enemy | Player) -> float:
+        if not attacker.can_act() or not target.is_alive:
+            return 0.0
+        raw = attacker.attack.roll_damage()
+        breakdown = _damage_breakdown(target, raw, ignore_defense=False)
+        melee = self._enemy_kind(attacker) == "wolf"
+        self._play_attack_animation(
+            attacker=attacker,
+            target=target,
+            melee=melee,
+            shield_only_block=self._is_shield_only_block(breakdown),
+        )
+        return _deal_damage(target, raw, ignore_defense=False)
 
     def _begin_enhancement_phase(self) -> None:
         self.mode = "enhance"
@@ -1121,6 +1263,7 @@ class CombatUI:
         self.drag_card_mouse_pos = (0, 0)
         self.drag_card_start_pos = (0, 0)
         self.drag_card_moved = False
+        self.drag_card_had_lift = False
         if clear_selection:
             self.selected_card_index = None
 
@@ -1140,6 +1283,7 @@ class CombatUI:
                 self.drag_card_mouse_pos = pos
                 self.drag_card_start_pos = pos
                 self.drag_card_moved = False
+                self.drag_card_had_lift = False
                 return True
         return False
 
@@ -1147,12 +1291,12 @@ class CombatUI:
         if self.drag_card_index is None:
             return
         self.drag_card_mouse_pos = pos
-        if self.drag_card_moved:
-            return
-        dx = pos[0] - self.drag_card_start_pos[0]
         dy = pos[1] - self.drag_card_start_pos[1]
-        if (dx * dx + dy * dy) >= 49:
-            self.drag_card_moved = True
+        if (-dy) >= DRAG_CANCEL_CLICK_UPWARD_PX:
+            self.drag_card_had_lift = True
+        # 위로 임계값 이상이면 드래그 카드 모드 ON,
+        # 다시 내려오면 즉시 OFF로 되돌린다.
+        self.drag_card_moved = ((-dy) >= DRAG_PROMOTE_UPWARD_PX)
 
     def _enemy_hit_at_pos(self, pos: Tuple[int, int], valid: Optional[set[Enemy]] = None) -> Optional[Enemy]:
         for enemy, rect, _ in self._enemy_slots():
@@ -1179,6 +1323,7 @@ class CombatUI:
     def _finish_card_drag(self, pos: Tuple[int, int]) -> None:
         drag_index = self.drag_card_index
         moved = bool(self.drag_card_moved)
+        had_lift = bool(self.drag_card_had_lift)
         self._clear_card_drag()
         if drag_index is None:
             return
@@ -1190,6 +1335,8 @@ class CombatUI:
             return
 
         if not moved:
+            if had_lift:
+                return
             self._handle_card_click_index(drag_index)
             return
 
@@ -2063,6 +2210,7 @@ class CombatUI:
         card: CardState,
         rect: pygame.Rect,
         draw_bg: bool = True,
+        alpha: int = 255,
         surface: Optional[pygame.Surface] = None,
     ) -> None:
         dst = self.screen if surface is None else surface
@@ -2085,12 +2233,19 @@ class CombatUI:
             scaled = pygame.transform.smoothscale(surf, (tw, th))
             self.card_scaled_cache[skey] = scaled
 
+        a = max(0, min(255, int(alpha)))
         if draw_bg:
             bg = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
-            bg.fill((10, 12, 18, 140))
+            bg_alpha = int(140 * (a / 255.0)) if a < 255 else 140
+            bg.fill((10, 12, 18, bg_alpha))
             dst.blit(bg, rect.topleft)
         draw_rect = scaled.get_rect(center=rect.center)
-        dst.blit(scaled, draw_rect.topleft)
+        if a >= 255:
+            dst.blit(scaled, draw_rect.topleft)
+        elif a > 0:
+            draw_surf = scaled.copy()
+            draw_surf.set_alpha(a)
+            dst.blit(draw_surf, draw_rect.topleft)
 
     def _draw_card_visual_alpha(
         self,
@@ -2377,6 +2532,15 @@ class CombatUI:
     ) -> None:
         target_rect_before = self._enemy_rect_for(target)
         breakdown = _damage_breakdown(target, per_hit, ignore_defense=ignore_defense)
+        card_range = int(card.stats.get("range", 1) or 1)
+        is_max_range = bool(card.effects.get("max_range", False))
+        player_melee = (card_range <= 1) and (not is_max_range)
+        self._play_attack_animation(
+            attacker=self.player,
+            target=target,
+            melee=player_melee,
+            shield_only_block=self._is_shield_only_block(breakdown),
+        )
         dealt = _deal_damage(target, per_hit, ignore_defense=ignore_defense)
         parts = [f"{breakdown['raw']:.1f}"]
         if breakdown["reduction_amount"] > 0:
@@ -2568,10 +2732,10 @@ class CombatUI:
                         allies = [other for other in alive if other is not e and other.is_alive]
                         if allies:
                             target = self.rng.choice(allies)
-                            dealt = e.basic_attack(target)
+                            dealt = self._enemy_attack_with_animation(e, target)
                             self.log(f"{e.name} 광란 오인공격 -> {target.name} {dealt:.1f}")
                         elif can_hit_player:
-                            dealt = e.basic_attack(self.player)
+                            dealt = self._enemy_attack_with_animation(e, self.player)
                             self.log(f"{e.name} 공격 -> 플레이어 {dealt:.1f}")
                             if self.player.is_alive:
                                 self._trigger_on_hit_reactions(e)
@@ -2581,7 +2745,7 @@ class CombatUI:
                             )
                     else:
                         if can_hit_player:
-                            dealt = e.basic_attack(self.player)
+                            dealt = self._enemy_attack_with_animation(e, self.player)
                             self.log(f"{e.name} 공격 -> 플레이어 {dealt:.1f}")
                             if self.player.is_alive:
                                 self._trigger_on_hit_reactions(e)
@@ -2817,6 +2981,7 @@ class CombatUI:
     def _draw_units(self) -> None:
         left_zone, right_zone, y_center = self._battlefield_bounds()
         player_center = (left_zone.centerx, y_center)
+        player_override = self.unit_visual_overrides.get(str(self.player.unit_id), {})
         selected = self._get_selected_unit()
         selected_kind = selected[0] if selected is not None else None
         selected_unit = selected[1] if selected is not None else None
@@ -2824,6 +2989,10 @@ class CombatUI:
             pygame.draw.circle(self.screen, (255, 224, 120), player_center, 68, width=5)
         player_rect = pygame.Rect(0, 0, 108, 108)
         player_rect.center = player_center
+        player_rect.move_ip(
+            int(round(float(player_override.get("dx", 0.0) or 0.0))),
+            int(round(float(player_override.get("dy", 0.0) or 0.0))),
+        )
         player_frozen_turns = int(max(0, self.player.state.frozen_turns))
         if player_frozen_turns > 0:
             self._draw_freeze_effect_back(player_rect)
@@ -2831,9 +3000,15 @@ class CombatUI:
         if player_img is not None:
             self.screen.blit(player_img, player_rect.topleft)
         else:
-            pygame.draw.circle(self.screen, PLAYER_COLOR, player_center, 54)
+            pygame.draw.circle(self.screen, PLAYER_COLOR, player_rect.center, 54)
         if player_frozen_turns > 0:
             self._draw_freeze_effect_front(player_rect)
+        if float(player_override.get("flash_alpha", 0.0) or 0.0) > 0.0:
+            fr, fg, fb = player_override.get("flash_color", (255, 92, 92))
+            fa = int(max(0.0, min(255.0, float(player_override.get("flash_alpha", 0.0) or 0.0))))
+            flash = pygame.Surface((player_rect.w, player_rect.h), pygame.SRCALPHA)
+            flash.fill((int(fr), int(fg), int(fb), fa))
+            self.screen.blit(flash, player_rect.topleft, special_flags=pygame.BLEND_RGBA_ADD)
         self.screen.blit(self.small.render("플레이어", True, TEXT), (player_center[0] - 34, player_center[1] + 70))
 
         hp_ratio = max(0.0, min(1.0, self.player.hp / self.player.max_hp))
@@ -2889,6 +3064,13 @@ class CombatUI:
             self.screen.blit(txt, (center_x - txt.get_width() // 2, row_label_y))
 
         for enemy, rect, _row_idx in enemy_slots:
+            ov = self.unit_visual_overrides.get(str(enemy.unit_id), {})
+            if ov:
+                rect = rect.copy()
+                rect.move_ip(
+                    int(round(float(ov.get("dx", 0.0) or 0.0))),
+                    int(round(float(ov.get("dy", 0.0) or 0.0))),
+                )
             frozen_turns = int(max(0, enemy.state.frozen_turns))
             enemy_kind = self._enemy_kind(enemy)
             if frozen_turns > 0:
@@ -2901,6 +3083,12 @@ class CombatUI:
                 self._draw_triangle(rect.center, 34, base_color)
             if frozen_turns > 0:
                 self._draw_freeze_effect_front(rect)
+            if float(ov.get("flash_alpha", 0.0) or 0.0) > 0.0:
+                fr, fg, fb = ov.get("flash_color", (255, 92, 92))
+                fa = int(max(0.0, min(255.0, float(ov.get("flash_alpha", 0.0) or 0.0))))
+                flash = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
+                flash.fill((int(fr), int(fg), int(fb), fa))
+                self.screen.blit(flash, rect.topleft, special_flags=pygame.BLEND_RGBA_ADD)
             pygame.draw.rect(self.screen, BORDER, rect, width=2, border_radius=6)
             if selected_kind == "enemy" and selected_unit is enemy:
                 sel = rect.inflate(14, 14)
@@ -3037,9 +3225,10 @@ class CombatUI:
 
         selected_idx = self.selected_card_index
         drag_idx = self.drag_card_index if self.drag_card_index is not None and 0 <= self.drag_card_index < len(rects) else None
+        drag_promoted_idx = drag_idx if (drag_idx is not None and self.drag_card_moved) else None
         cancel_rect = self._selected_card_cancel_rect(rects)
         draw_order = [i for i in range(len(rects)) if i != hovered_idx and i != drag_idx]
-        if hovered_idx is not None and 0 <= hovered_idx < len(rects):
+        if hovered_idx is not None and hovered_idx != drag_idx and 0 <= hovered_idx < len(rects):
             draw_order.append(hovered_idx)
 
         for i in draw_order:
@@ -3057,9 +3246,23 @@ class CombatUI:
             self.screen.blit(self.tiny.render(str(i + 1), True, TEXT), (badge.x + 10, badge.y + 4))
 
         drag_rect: Optional[pygame.Rect] = None
-        if drag_idx is not None and 0 <= drag_idx < len(self.rt.hand):
-            base_drag_rect = rects[drag_idx]
+        preview_rect: Optional[pygame.Rect] = None
+        if drag_idx is not None and (not self.drag_card_moved) and 0 <= drag_idx < len(self.rt.hand):
             card = self.rt.hand[drag_idx]
+            preview_rect = rects[drag_idx].copy()
+            up_shift = max(0, self.drag_card_start_pos[1] - self.drag_card_mouse_pos[1])
+            preview_rect.y -= min(DRAG_PREVIEW_MAX_LIFT_PX, int(up_shift))
+            # 드래그 승격 전에는 원래 카드 형태로 위로만 따라오게 한다.
+            self._draw_card_visual(card, preview_rect)
+            pygame.draw.rect(self.screen, BORDER, preview_rect, width=2, border_radius=10)
+            badge = pygame.Rect(preview_rect.x + 8, preview_rect.y + 8, 30, 22)
+            pygame.draw.rect(self.screen, (12, 16, 24), badge, border_radius=6)
+            pygame.draw.rect(self.screen, BORDER, badge, width=1, border_radius=6)
+            self.screen.blit(self.tiny.render(str(drag_idx + 1), True, TEXT), (badge.x + 10, badge.y + 4))
+
+        if drag_promoted_idx is not None and 0 <= drag_promoted_idx < len(self.rt.hand):
+            base_drag_rect = rects[drag_promoted_idx]
+            card = self.rt.hand[drag_promoted_idx]
             base_w = max(1, base_drag_rect.w)
             base_h = max(1, base_drag_rect.h)
             target_h = max(base_h, int(self.height * 0.5))
@@ -3072,21 +3275,64 @@ class CombatUI:
             target_h = max(80, min(target_h, self.height - 80))
             target_w = max(60, target_w)
 
-            anchor_rx = self.drag_card_anchor[0] / float(base_w)
-            anchor_ry = self.drag_card_anchor[1] / float(base_h)
-            anchor_x = int(round(target_w * anchor_rx))
-            anchor_y = int(round(target_h * anchor_ry))
-
             drag_rect = pygame.Rect(0, 0, target_w, target_h)
-            drag_rect.x = self.drag_card_mouse_pos[0] - anchor_x
-            drag_rect.y = self.drag_card_mouse_pos[1] - anchor_y
-            # 드래그 중에는 카드 컨테이너(glow/border/어두운 배경) 없이 카드만 표시한다.
-            self._draw_card_visual(card, drag_rect, draw_bg=False)
+            drag_rect.center = self.drag_card_mouse_pos
+
+            drag_alpha = 255
+            if card.type == "attack" and self.phase == "Player" and self.pending_attack is None:
+                attack_range = int(card.stats.get("range", 1) or 1)
+                if bool(card.effects.get("max_range", False)):
+                    attack_range = max(attack_range, 99)
+                valid_targets = set(self._in_range_enemies(attack_range))
+                hovered_enemy = self._enemy_hit_at_pos(self.drag_card_mouse_pos, valid_targets)
+                if hovered_enemy is not None:
+                    drag_alpha = 168
+                for enemy, rect, _ in self._enemy_slots():
+                    if enemy not in valid_targets:
+                        continue
+                    guide = rect.inflate(18, 18)
+                    pygame.draw.rect(self.screen, ENEMY_HL, guide, width=4, border_radius=10)
+                    pygame.draw.circle(self.screen, (255, 247, 186), rect.center, 5)
+            # 드래그 카드 모드는 기본 불투명, 타겟 호버 시에만 반투명.
+            self._draw_card_visual(card, drag_rect, draw_bg=False, alpha=drag_alpha)
+            # 드래그 중에는 적을 카드 위 레이어에 다시 그려 위치 확인을 쉽게 한다.
+            if card.type == "attack" and self.phase == "Player" and self.pending_attack is None:
+                hovered_enemy = self._enemy_hit_at_pos(self.drag_card_mouse_pos, None)
+                for enemy, rect, _ in self._enemy_slots():
+                    if not enemy.is_alive:
+                        continue
+                    ov = self.unit_visual_overrides.get(str(enemy.unit_id), {})
+                    draw_rect = rect.copy()
+                    draw_rect.move_ip(
+                        int(round(float(ov.get("dx", 0.0) or 0.0))),
+                        int(round(float(ov.get("dy", 0.0) or 0.0))),
+                    )
+                    enemy_kind = self._enemy_kind(enemy)
+                    enemy_img = self._scaled_unit_image(enemy_kind, (draw_rect.w, draw_rect.h))
+                    enemy_alpha = 255 if enemy is hovered_enemy else DRAG_ENEMY_OVERLAY_ALPHA
+                    if enemy_img is not None:
+                        enemy_draw = enemy_img.copy()
+                        enemy_draw.set_alpha(enemy_alpha)
+                        self.screen.blit(enemy_draw, draw_rect.topleft)
+                    else:
+                        ghost = pygame.Surface((draw_rect.w, draw_rect.h), pygame.SRCALPHA)
+                        base_color = (120, 210, 255) if int(max(0, enemy.state.frozen_turns)) > 0 else ENEMY_COLOR
+                        gcx, gcy = draw_rect.w // 2, draw_rect.h // 2
+                        gsize = 34
+                        gpts = [(gcx, gcy - gsize), (gcx - gsize, gcy + gsize), (gcx + gsize, gcy + gsize)]
+                        pygame.draw.polygon(ghost, base_color, gpts)
+                        ghost.set_alpha(enemy_alpha)
+                        self.screen.blit(ghost, draw_rect.topleft)
+                    # 테두리는 항상 완전 불투명.
+                    pygame.draw.rect(self.screen, BORDER, draw_rect, width=2, border_radius=6)
         info_idx: Optional[int] = None
         info_rect: Optional[pygame.Rect] = None
-        if drag_idx is not None and drag_rect is not None and 0 <= drag_idx < len(self.rt.hand):
-            info_idx = drag_idx
+        if drag_promoted_idx is not None and drag_rect is not None and 0 <= drag_promoted_idx < len(self.rt.hand):
+            info_idx = drag_promoted_idx
             info_rect = drag_rect
+        elif drag_idx is not None and preview_rect is not None and 0 <= drag_idx < len(self.rt.hand):
+            info_idx = drag_idx
+            info_rect = preview_rect
         elif hovered_idx is not None and 0 <= hovered_idx < len(self.rt.hand):
             info_idx = hovered_idx
             info_rect = rects[hovered_idx]
@@ -3094,7 +3340,7 @@ class CombatUI:
             info_idx = selected_idx
             info_rect = rects[selected_idx]
 
-        if cancel_rect is not None and drag_idx is None:
+        if cancel_rect is not None and drag_promoted_idx is None:
             pygame.draw.rect(self.screen, (70, 32, 32), cancel_rect, border_radius=6)
             pygame.draw.rect(self.screen, (230, 130, 130), cancel_rect, width=1, border_radius=6)
             self._draw_rect_x(cancel_rect, (255, 255, 255))
