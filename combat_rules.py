@@ -33,6 +33,18 @@ DEFAULT_UNIT_ARCHETYPES: Dict[str, Dict[str, Any]] = {
     "Mage": {"name": "마법사", "max_hp": 50.0, "attack": 150.0, "armor": 0.0},
 }
 
+# 스테이지 끝 보스. base 유닛의 그림과 사거리를 쓰고, boss 값으로 패턴을 고른다.
+BOSS_ARCHETYPES: Dict[str, Dict[str, Any]] = {
+    "WolfAlpha": {
+        "name": "늑대 우두머리",
+        "max_hp": 1200.0,
+        "attack": 80.0,
+        "armor": 40.0,
+        "base": "wolf",
+        "boss": "wolf_alpha",
+    },
+}
+
 
 DEFAULT_PLAYER_PROFILE: Dict[str, Any] = {
     "unit_id": "Player",
@@ -119,6 +131,12 @@ def _format_applied_option(result: Dict[str, Any]) -> str:
 WOLF_SUMMON_TURNS = 3
 WOLF_ATTACK_RATIO = 0.4
 
+# 보스 "늑대 우두머리" 패턴
+BOSS_WOLF_CALL_EVERY = 2      # 적 턴 2번마다 늑대 1마리 부름
+BOSS_WOLF_CALL_MAX = 2        # 부른 늑대는 동시에 최대 2마리
+BOSS_SMASH_EVERY = 3          # 적 턴 3번마다 강타 예고
+BOSS_SMASH_MULTIPLIER = 2.5   # 예고 다음 적 턴 공격 배율
+
 
 class BattleRulesMixin:
     """턴 진행, 공격/방어 판정, 적 턴, 승패 판정."""
@@ -126,7 +144,7 @@ class BattleRulesMixin:
     def _enemy_kind(self, enemy: Enemy) -> str:
         prefix = enemy.unit_id.split("_", 1)[0].lower()
         if prefix in self.unit_archetypes:
-            return prefix
+            return str(self.unit_archetypes[prefix].get("base", prefix) or prefix)
         return self.enemy_unit_keys[0] if self.enemy_unit_keys else "Wolf"
 
     def new_game(self) -> None:
@@ -363,11 +381,75 @@ class BattleRulesMixin:
         self.rt.wolf_turns = int(self.rt.wolf_turns) - 1
 
     def _enemy_hits_player(self, enemy: Enemy) -> float:
+        smash = bool(enemy.state.tags.pop("boss_smash_ready", 0))
         if int(self.rt.barricade_blocks) > 0:
             self.rt.barricade_blocks = int(self.rt.barricade_blocks) - 1
-            self.log(f"바리케이드가 {enemy.name}의 공격을 막음")
+            self.log(f"바리케이드가 {enemy.name}의 {'강타' if smash else '공격'}을 막음")
             return 0.0
-        return self._enemy_attack_with_animation(enemy, self.player)
+        if not smash:
+            return self._enemy_attack_with_animation(enemy, self.player)
+        base_power = enemy.attack.power
+        enemy.attack.power = base_power * BOSS_SMASH_MULTIPLIER
+        try:
+            self.log(f"{enemy.name} 강타!")
+            return self._enemy_attack_with_animation(enemy, self.player)
+        finally:
+            enemy.attack.power = base_power
+
+    def _boss_pattern(self, enemy: Enemy) -> str:
+        prefix = enemy.unit_id.split("_", 1)[0].lower()
+        return str(self.unit_archetypes.get(prefix, {}).get("boss", "") or "")
+
+    def _boss_intent_text(self, enemy: Enemy) -> str:
+        if not enemy.is_alive or not self._boss_pattern(enemy):
+            return ""
+        if enemy.state.tags.get("boss_smash_ready"):
+            return f"강타 예고 x{BOSS_SMASH_MULTIPLIER:g}"
+        return ""
+
+    def _boss_after_enemy_phase(self) -> None:
+        """적 턴이 끝난 뒤 보스 패턴을 진행한다 (늑대 부르기, 강타 예고)."""
+        for boss in _alive_enemies(self.enemy_rows):
+            if self._boss_pattern(boss) != "wolf_alpha":
+                continue
+            tags = boss.state.tags
+            tags["boss_turns"] = int(tags.get("boss_turns", 0)) + 1
+            n = int(tags["boss_turns"])
+            if n % BOSS_WOLF_CALL_EVERY == 0:
+                called = [e for e in _alive_enemies(self.enemy_rows) if e.state.tags.get("called_by_boss")]
+                if len(called) < BOSS_WOLF_CALL_MAX:
+                    self._call_wolf(boss)
+            if n % BOSS_SMASH_EVERY == 0:
+                tags["boss_smash_ready"] = 1
+                self.log(f"{boss.name}이(가) 강타를 준비한다 (다음 공격 x{BOSS_SMASH_MULTIPLIER:g})")
+
+    def _call_wolf(self, boss: Enemy) -> None:
+        bp = self.unit_archetypes.get("wolf")
+        if bp is None:
+            return
+        self._called_wolf_seq = int(getattr(self, "_called_wolf_seq", 0)) + 1
+        wolf = Enemy(
+            unit_id=f"wolf_called{self._called_wolf_seq}",
+            name=f"{bp['name']}",
+            max_hp=float(bp["max_hp"]),
+            hp=float(bp["max_hp"]),
+            attack=AttackProfile(power=float(bp["attack"])),
+            defense=DefenseProfile(armor=float(bp["armor"]), shield_power=0.0),
+        )
+        wolf.state.tags["called_by_boss"] = 1
+        # 살아 있는 적만 남기고 빈자리(앞 열부터)에 넣는다.
+        for row in self.enemy_rows:
+            row[:] = [e for e in row if e.is_alive]
+        self.enemy_rows = [row for row in self.enemy_rows if row]
+        for row in self.enemy_rows:
+            if len(row) < ENEMY_MAX_PER_ROW:
+                row.insert(0, wolf)
+                break
+        else:
+            if len(self.enemy_rows) >= ENEMY_MAX_ROWS:
+                return
+            self.enemy_rows.insert(0, [wolf])
+        self.log(f"{boss.name}이(가) {wolf.name}를 불렀다")
 
     def _in_range_enemies(self, attack_range: int) -> List[Enemy]:
         out: List[Enemy] = []
@@ -537,6 +619,7 @@ class BattleRulesMixin:
         self._run_enemy_phase()
         if self._check_end():
             return
+        self._boss_after_enemy_phase()
 
         self._expire_turn_shields()
         self.rt.clear_round_buffs()

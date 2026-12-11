@@ -4,6 +4,7 @@ import random
 from pathlib import Path
 
 import pygame as pg
+from combat_rules import BOSS_ARCHETYPES
 from combat_ui import run_enhancement_choices, run_meet_combat
 from dice_rules import throw_dice, throw_dice_forced_total
 from board_draw import (
@@ -82,7 +83,8 @@ MEET_PAIRS_1B: list[tuple[int, int]] = [
 ]
 MEET_PAIRS_0B: set[tuple[int, int]] = {(p - 1, b - 1) for p, b in MEET_PAIRS_1B}
 ABILITY_STUN_CELL_1B = 4
-ABILITY_ADD_BLUE_CELL_1B = 6
+# 적 수가 고정된 스테이지라 적 추가 칸은 끈다 (0 = 없음).
+ABILITY_ADD_BLUE_CELL_1B = 0
 ABILITY_BARRICADE_CELL_1B = 7
 ABILITY_T2_ENHANCE_CELL_1B = 13
 ABILITY_REMOVE_CELL_1B = 19
@@ -93,7 +95,7 @@ COMBAT_PRE_GAME_ENHANCE_ROLLS = 10
 COMBAT_MEET_ENHANCE_ROLLS = 0
 COMBAT_ENHANCE_ROLLS_PER_KILL = 3
 COMBAT_T2_PLUS_TIER = 2
-COMBAT_MAX_ENCOUNTER_ENEMIES = 8
+COMBAT_MAX_ENCOUNTER_ENEMIES = 4
 STUN_SPIN_CYCLE_MS = 4500.0
 STUN_HAMMER_SWING_BASE_MS = 120
 STUN_HAMMER_HIT_HOLD_BASE_MS = 240
@@ -128,8 +130,18 @@ COMBAT_UNIT_ARCHETYPES: dict[str, dict[str, float | str]] = {
 }
 ENEMY_UNIT_TYPES = tuple(COMBAT_UNIT_ARCHETYPES.keys())
 ENEMY_UNIT_WEIGHTS: tuple[float, ...] = tuple(2.0 if t == "Wolf" else 1.0 for t in ENEMY_UNIT_TYPES)
-ENEMY_START_COUNT = 50
-ENEMY_ADD_PER_LAP = 8
+ENEMY_START_COUNT = 12
+ENEMY_ADD_PER_LAP = 0
+
+# 스테이지: 3바퀴를 돌면 캠프에서 준비한 뒤 보스와 싸운다 (docs/redesign-boss-run.md).
+STAGE_LAPS = 3
+START_HEAL_RATIO = 0.10        # 시작 칸을 지날 때 최대 HP 대비 회복
+REST_CELLS_1B = (10, 22)       # 휴식 칸: 회복 또는 강화 중 하나
+REST_HEAL_RATIO = 0.30
+CAMP_HEAL_RATIO = 0.40
+CAMP_PICKS = 2                 # 캠프에서 고르는 개수
+CAMP_HEROIC_TIER = 3           # 캠프 강화의 최소 등급 (영웅)
+BOSS_ENEMY_TYPE = "WolfAlpha"
 ENEMY_ANIM_REFERENCE_COUNT = 5
 ENEMY_ANIM_BASE_MULTIPLIER = 2.0
 ENEMY_SUMMON_BASE_MS = 560
@@ -634,6 +646,13 @@ def main(*, fast: bool = False) -> int | None:
     combat_template_state: list[dict[str, object]] = []
     combat_enhance_gacha_state: dict[str, object] = {}
     board_player_hp = float(COMBAT_PLAYER_PROFILE.get("max_hp", 500.0))
+    board_max_hp = board_player_hp
+    # 휴식 칸 / 캠프 선택 창
+    boss_pending = False
+    board_choice_kind = ""          # "rest" 또는 "camp"
+    board_choice_options: list[tuple[str, str]] = []
+    board_choice_picked: list[str] = []
+    board_choice_rects: list[tuple[pg.Rect, str]] = []
 
     def _enemy_anim_speed_multiplier() -> float:
         enemy_count = max(1, len(blue_tokens))
@@ -1191,11 +1210,124 @@ def main(*, fast: bool = False) -> int | None:
         blue_stun_recovered_this_turn.clear()
         return started
 
+    def _restore_board_screen() -> None:
+        nonlocal screen
+        screen = pg.display.set_mode((screen_w, screen_h))
+        pg.display.set_caption("Dice Duals - Dice Visualization")
+        pg.event.clear()
+
+    def _board_enhance(rolls: int, min_tier: int) -> None:
+        nonlocal deck_preview_lines, combat_template_state
+        draw_loading_overlay("Loading...")
+        updated_deck = run_enhancement_choices(
+            enhance_rolls=rolls,
+            min_enhance_tier=min_tier,
+            min_enhance_tier_rolls=rolls if min_tier > 0 else 0,
+            seed=random.randrange(1 << 30),
+            width=screen_w,
+            height=screen_h,
+            player_profile=COMBAT_PLAYER_PROFILE,
+            unit_archetypes=COMBAT_UNIT_ARCHETYPES,
+            template_state=combat_template_state,
+            template_state_out=combat_template_state,
+            enhance_gacha_state=combat_enhance_gacha_state,
+            enhance_gacha_state_out=combat_enhance_gacha_state,
+        )
+        if updated_deck:
+            deck_preview_lines = list(updated_deck)
+        _restore_board_screen()
+
+    def _heal_board(ratio: float) -> None:
+        nonlocal board_player_hp
+        board_player_hp = min(board_max_hp, board_player_hp + board_max_hp * ratio)
+
+    def _open_board_choice(kind: str) -> None:
+        nonlocal current_phase, board_choice_kind, board_choice_options, board_choice_picked
+        board_choice_kind = kind
+        board_choice_picked = []
+        if kind == "rest":
+            board_choice_options = [
+                ("heal", f"HP {int(REST_HEAL_RATIO * 100)}% 회복"),
+                ("enhance", "강화 1회"),
+            ]
+        else:
+            board_choice_options = [
+                ("heal", f"HP {int(CAMP_HEAL_RATIO * 100)}% 회복"),
+                ("heroic", "영웅 등급 이상 강화 1회"),
+                ("enhance2", "강화 2회"),
+            ]
+        current_phase = "BoardChoice"
+
+    def _pick_board_choice(option_id: str, now_ms: int) -> None:
+        nonlocal current_phase, phase_timer_start_ms, boss_pending
+        if option_id in board_choice_picked:
+            return
+        board_choice_picked.append(option_id)
+        if option_id == "heal":
+            _heal_board(REST_HEAL_RATIO if board_choice_kind == "rest" else CAMP_HEAL_RATIO)
+        elif option_id == "enhance":
+            _board_enhance(1, 0)
+        elif option_id == "heroic":
+            _board_enhance(1, CAMP_HEROIC_TIER)
+        elif option_id == "enhance2":
+            _board_enhance(2, 0)
+        if board_choice_kind == "rest":
+            if _try_begin_player_meet(now_ms):
+                return
+            current_phase = "PlayerPostMove"
+            phase_timer_start_ms = now_ms
+            return
+        if len(board_choice_picked) >= CAMP_PICKS:
+            boss_pending = False
+            _start_boss_combat(now_ms)
+
+    def _start_boss_combat(now_ms: int) -> None:
+        nonlocal current_phase, phase_timer_start_ms, board_player_hp, board_charge_points
+        nonlocal board_game_over, board_game_over_text, is_charging, is_resolving
+        nonlocal combat_template_state
+        profile = dict(COMBAT_PLAYER_PROFILE)
+        profile["current_hp"] = max(0.0, min(board_max_hp, float(board_player_hp)))
+        player_state_out: dict[str, object] = {}
+        draw_loading_overlay("Loading...")
+        result = run_meet_combat(
+            enemy_count=1,
+            enemy_types=[BOSS_ENEMY_TYPE],
+            seed=random.randrange(1 << 30),
+            start_enhance_rolls=0,
+            initial_draw=COMBAT_START_HAND,
+            min_enhance_tier=0,
+            min_enhance_tier_rolls=0,
+            width=screen_w,
+            height=screen_h,
+            player_profile=profile,
+            unit_archetypes={**COMBAT_UNIT_ARCHETYPES, **BOSS_ARCHETYPES},
+            template_state=combat_template_state,
+            template_state_out=combat_template_state,
+            player_state_out=player_state_out,
+            enhance_gacha_state=combat_enhance_gacha_state,
+            enhance_gacha_state_out=combat_enhance_gacha_state,
+        )
+        if "hp" in player_state_out:
+            board_player_hp = max(0.0, float(player_state_out["hp"]))
+        _restore_board_screen()
+        board_game_over = True
+        board_game_over_text = "Victory" if result is True else "Defeat"
+        current_phase = "GameOver"
+        phase_timer_start_ms = now_ms
+        is_charging = False
+        is_resolving = False
+
     def _resolve_player_landed_cell(now_ms: int) -> None:
         nonlocal current_phase, phase_timer_start_ms, screen
         nonlocal t2_plus_counter, t2_plus_banner_until_ms, t2_plus_banner_text
         nonlocal deck_preview_lines, combat_template_state
         landed_cell = token_position + 1  # 1-based
+        if boss_pending or not blue_tokens:
+            _open_board_choice("camp")
+            return
+        if landed_cell in REST_CELLS_1B:
+            _open_board_choice("rest")
+            return
         if landed_cell == ABILITY_T2_ENHANCE_CELL_1B:
             gain_rolls = t2_plus_counter
             draw_loading_overlay("Loading...")
@@ -1346,6 +1478,12 @@ def main(*, fast: bool = False) -> int | None:
                     continue
                 if deck_panel_open:
                     continue
+                if current_phase == "BoardChoice":
+                    for opt_rect, opt_id in board_choice_rects:
+                        if opt_rect.collidepoint(event.pos) and opt_id not in board_choice_picked:
+                            _pick_board_choice(opt_id, pg.time.get_ticks())
+                            break
+                    continue
                 if current_phase == "AbilitySelectStun":
                     picked = _pick_inner_cell(event.pos)
                     if picked is not None:
@@ -1480,6 +1618,9 @@ def main(*, fast: bool = False) -> int | None:
                 # 외곽 루프 한 바퀴 완주 시 내부 루프에 적 말 8마리 추가
                 if prev_position == (len(board_path) - 1) and token_position == 0:
                     player_lap_count += 1
+                    board_player_hp = min(board_max_hp, board_player_hp + board_max_hp * START_HEAL_RATIO)
+                    if player_lap_count >= STAGE_LAPS:
+                        boss_pending = True
                     for _ in range(ENEMY_ADD_PER_LAP):
                         blue_tokens.append(random.randrange(len(inner_path)))
                         blue_token_types.append(_random_enemy_unit_type())
@@ -2070,6 +2211,21 @@ def main(*, fast: bool = False) -> int | None:
             pg.draw.rect(screen, BAR_FILL, fill_rect, border_radius=8)
         pg.draw.rect(screen, (186, 154, 104), gauge_rect, width=2, border_radius=8)
 
+        # 휴식 칸 표시와 스테이지 정보
+        for rest_cell in REST_CELLS_1B:
+            if 1 <= rest_cell <= len(board_path):
+                rx, ry = board_path[rest_cell - 1]
+                pg.draw.circle(screen, (120, 214, 150), (int(rx), int(ry)), 22, width=3)
+                rest_txt = font_deck_line.render("휴식", True, (150, 232, 170))
+                screen.blit(rest_txt, rest_txt.get_rect(midbottom=(int(rx), int(ry) - 22)))
+        lap_shown = min(STAGE_LAPS, player_lap_count + 1)
+        hud_txt = font_deck_line.render(
+            f"바퀴 {lap_shown}/{STAGE_LAPS}  ·  HP {int(board_player_hp)}/{int(board_max_hp)}  ·  적 {len(blue_tokens)}",
+            True,
+            (244, 236, 221),
+        )
+        screen.blit(hud_txt, (deck_button_rect.x, deck_button_rect.bottom + 10))
+
         # Button
         meet_active = (not board_game_over) and (pg.time.get_ticks() <= meet_banner_until_ms)
         t2_banner_active = (not board_game_over) and (pg.time.get_ticks() <= t2_plus_banner_until_ms)
@@ -2205,11 +2361,39 @@ def main(*, fast: bool = False) -> int | None:
                 more = font_deck_line.render("...", True, (188, 168, 139))
                 screen.blit(more, (content_rect.x + 9, content_rect.bottom - line_h))
 
+        board_choice_rects = []
+        if current_phase == "BoardChoice" and not board_game_over:
+            shade = pg.Surface((screen_w, screen_h), pg.SRCALPHA)
+            shade.fill((6, 8, 12, 140))
+            screen.blit(shade, (0, 0))
+            panel = pg.Rect(0, 0, 460, 150 + 66 * len(board_choice_options))
+            panel.center = (screen_w // 2, screen_h // 2)
+            draw_rounded_panel(screen, panel, (28, 23, 19), PANEL_EDGE)
+            if board_choice_kind == "rest":
+                head, sub = "휴식", "하나를 고르세요"
+            else:
+                left = CAMP_PICKS - len(board_choice_picked)
+                head, sub = "보스 앞 캠프", f"{left}개 더 고르세요. 다음은 늑대 우두머리 전투"
+            head_s = font_deck_title.render(head, True, (244, 236, 221))
+            screen.blit(head_s, head_s.get_rect(midtop=(panel.centerx, panel.y + 18)))
+            sub_s = font_deck_line.render(sub, True, (210, 196, 170))
+            screen.blit(sub_s, sub_s.get_rect(midtop=(panel.centerx, panel.y + 60)))
+            oy = panel.y + 96
+            for opt_id, label in board_choice_options:
+                r = pg.Rect(panel.x + 30, oy, panel.w - 60, 52)
+                done = opt_id in board_choice_picked
+                draw_button(screen, r, label, font_deck_line, r.collidepoint(mouse_pos) and not done, False, disabled=done)
+                board_choice_rects.append((r, opt_id))
+                oy += 66
+
         if board_game_over:
             over = pg.Surface((screen_w, screen_h), pg.SRCALPHA)
             over.fill((6, 8, 12, 150))
             screen.blit(over, (0, 0))
-            title = font_button_bold.render("You Lose", True, (255, 172, 160))
+            won = board_game_over_text == "Victory"
+            title = font_button_bold.render(
+                "Victory!" if won else "You Lose", True, (170, 236, 160) if won else (255, 172, 160)
+            )
             hint = font_button.render("Close window to exit", True, (244, 236, 221))
             title_rect = title.get_rect(center=(screen_w // 2, screen_h // 2 - 28))
             hint_rect = hint.get_rect(center=(screen_w // 2, screen_h // 2 + 22))

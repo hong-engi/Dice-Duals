@@ -124,6 +124,9 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
                 "max_hp": float(spec.get("max_hp", 100.0)),
                 "attack": float(spec.get("attack", 10.0)),
                 "armor": float(spec.get("armor", 0.0)),
+                # base: 그림, 사거리, 근접 여부를 빌려 올 기본 유닛 (보스용)
+                "base": str(spec.get("base", key)).strip().lower() or key,
+                "boss": str(spec.get("boss", "") or ""),
             }
         if not self.unit_archetypes:
             self.unit_archetypes = {k: dict(v) for k, v in DEFAULT_UNIT_ARCHETYPES.items()}
@@ -1177,6 +1180,9 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
             dist = self._enemy_distance_map().get(unit.unit_id)
             if dist is not None:
                 lines.append(f"거리 {dist}")
+        intent = self._boss_intent_text(unit) if kind != "Player" else ""
+        if intent:
+            lines.append(intent)
         if kind == "Player":
             lines.append(f"충전 +{self.rt.resource}")
 
@@ -2336,6 +2342,10 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
                 flash.fill((int(fr), int(fg), int(fb), fa))
                 self.screen.blit(flash, rect.topleft, special_flags=pygame.BLEND_RGBA_ADD)
             pygame.draw.rect(self.screen, BORDER, rect, width=2, border_radius=6)
+            intent = self._boss_intent_text(enemy)
+            if intent:
+                itxt = self.font.render(intent, True, (255, 120, 96))
+                self.screen.blit(itxt, itxt.get_rect(midbottom=(rect.centerx, rect.top - 4)))
             if selected_kind == "enemy" and selected_unit is enemy:
                 sel = rect.inflate(14, 14)
                 pygame.draw.rect(self.screen, (255, 224, 120), sel, width=4, border_radius=9)

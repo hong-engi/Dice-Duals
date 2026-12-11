@@ -27,6 +27,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import combat_rules  # noqa: E402
 import combat_ui  # noqa: E402
 
 
@@ -34,6 +35,9 @@ def run_battle(seed: int, enemies: int, types: list[str] | None, rolls: int | No
     kwargs = dict(seed=seed, encounter_enemy_count=enemies)
     if types:
         kwargs["encounter_enemy_types"] = list(types)
+        boss_keys = {k.lower() for k in combat_rules.BOSS_ARCHETYPES}
+        if any(str(t).lower() in boss_keys for t in types):
+            kwargs["unit_archetypes"] = {**combat_rules.DEFAULT_UNIT_ARCHETYPES, **combat_rules.BOSS_ARCHETYPES}
     if rolls is not None:
         kwargs["forced_start_enhance_rolls"] = rolls
     ui = combat_ui.CombatUI(**kwargs)
@@ -88,7 +92,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Dice Duals 전투 승률 시뮬레이터")
     p.add_argument("--battles", type=int, default=50, help="조건마다 돌릴 판 수")
     p.add_argument("--enemies", type=int, nargs="+", default=[1, 2, 3, 4], help="적 수 목록")
-    p.add_argument("--types", nargs="*", default=None, help="적 종류 고정 (Wolf, Archer, Mage)")
+    p.add_argument("--types", nargs="*", default=None, help="적 종류 고정 (Wolf, Archer, Mage, 보스 WolfAlpha)")
     p.add_argument("--rolls", type=int, nargs="*", default=None, help="시작 강화 횟수 목록 (기본: 40~60회 중 랜덤, CombatConfig 기본값)")
     p.add_argument("--max-turns", type=int, default=60, help="이 턴을 넘기면 시간초과로 센다")
     p.add_argument("--seed", type=int, default=0, help="첫 시드 (판마다 1씩 증가)")

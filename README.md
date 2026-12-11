@@ -47,4 +47,5 @@ python simulate.py                                  # 적 1~4마리, 각 50판
 python simulate.py --battles 500 --enemies 3 4 5    # 판 수와 적 수 지정
 python simulate.py --rolls 0 10 20 --enemies 3      # 시작 강화 횟수별 비교
 python simulate.py --types Wolf Mage                # 적 종류 고정
+python simulate.py --types WolfAlpha --enemies 1     # 보스(늑대 우두머리) 승률
 ```
