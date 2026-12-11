@@ -47,11 +47,27 @@ def first_card(ui, card_type):
     raise AssertionError(card_type)
 
 
-class DataFixTest(unittest.TestCase):
-    def test_mythical_temp_armor_is_above_legendary(self):
-        def ratio(oid):
-            return option("defense", oid)["effects"][0]["value"]
-        self.assertGreater(ratio("def_temp_arm_20"), ratio("def_temp_arm_100"))
+class LadderTest(unittest.TestCase):
+    """등급은 7단계, 같은 유형의 강화는 붙어 있는 3등급 안에서만 나온다."""
+
+    def test_each_family_spans_at_most_three_adjacent_tiers(self):
+        defs = json.loads((ROOT / "card_definitions.json").read_text(encoding="utf-8"))
+        order = ["COMMON", "RARE", "SPECIAL", "HEROIC", "LEGENDARY", "MYTHICAL", "UNIQUE"]
+        for card_type in ("attack", "defense"):
+            self.assertEqual(list(defs[card_type]["tiers"].keys()), order)
+            spans = {}
+            for i, tier in enumerate(order):
+                for o in defs[card_type]["tiers"][tier]["options"]:
+                    spans.setdefault(o["family"], []).append(i)
+            for fam, idx in spans.items():
+                if fam == "unique":
+                    continue
+                self.assertLessEqual(len(idx), 3, (card_type, fam))
+                self.assertEqual(idx, list(range(idx[0], idx[0] + len(idx))), (card_type, fam))
+
+    def test_temp_armor_grows_with_tier(self):
+        values = [option("defense", oid)["effects"][0]["value"] for oid in ("def_temp_arm_1", "def_temp_arm_2", "def_temp_arm_3")]
+        self.assertEqual(values, sorted(values))
 
 
 class WolfTest(unittest.TestCase):
