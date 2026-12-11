@@ -228,6 +228,7 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
         self.enh_total_rolls = 0
         self.enh_roll_index = 1
         self.enh_skip_heal_ratio = 0.0
+        self.enh_hp_events: List[Tuple[str, float]] = []
         self.enh_choices: List[Dict[str, Any]] = []
         self.enh_choice_intro_start_ms = float(pygame.time.get_ticks())
         self.enh_choice_hover_anim: List[float] = []
@@ -1519,6 +1520,16 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
             max_lines=2,
             surface=target,
         )
+        cost = plan.get("cost")
+        if cost:
+            self._draw_wrapped(
+                str(cost.get("text", "대가")),
+                pygame.Rect(text_x, text_y + 154, text_w, 28),
+                self.small,
+                (236, 110, 100),
+                max_lines=1,
+                surface=target,
+            )
 
         if has_bonus:
             items: List[Tuple[str, Any, int, int]] = []
@@ -2827,7 +2838,7 @@ def run_enhancement_choices(
     result_out: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
     """강화 선택 페이즈만 실행하고, 덱 요약 라인을 반환한다.
-    result_out에는 넘기기로 모인 회복 비율(skip_heal_ratio)을 담는다."""
+    result_out에는 넘기기 회복과 선택지 대가를 순서대로(hp_events) 담는다."""
     ui = CombatUI(
         width=width,
         height=height,
@@ -2844,6 +2855,7 @@ def run_enhancement_choices(
     ui.run(quit_on_exit=False, stop_on_enhance_complete=True)
     if result_out is not None:
         result_out["skip_heal_ratio"] = float(ui.enh_skip_heal_ratio)
+        result_out["hp_events"] = list(ui.enh_hp_events)
     if template_state_out is not None:
         template_state_out.clear()
         template_state_out.extend(ui.export_template_state())

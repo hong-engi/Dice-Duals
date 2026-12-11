@@ -56,5 +56,56 @@ class ChoiceRuleTests(unittest.TestCase):
         self.assertAlmostEqual(ui.enh_skip_heal_ratio, 3 * combat_rules.ENH_SKIP_HEAL_RATIO)
 
 
+class CostedChoiceTests(unittest.TestCase):
+    def _find_costed(self, kind):
+        for seed in range(80):
+            ui = enhance_ui(seed, rolls=10)
+            for _ in range(10):
+                if ui.mode != "enhance":
+                    break
+                for i, plan in enumerate(ui.enh_choices):
+                    cost = plan.get("cost")
+                    if cost and cost["kind"] == kind:
+                        return ui, i, plan
+                ui._commit_enhance_choice(0, animate=False)
+        self.fail(f"대가 있는 선택지({kind})가 나오지 않음")
+
+    def test_costed_is_free_slot_one_tier_up(self):
+        ui, i, plan = self._find_costed("max_hp")
+        self.assertGreaterEqual(i, len(combat_rules.CHOICE_SLOT_CARD_TYPES))
+        self.assertEqual(int(plan["idx"]), int(plan["gacha_idx"]) + 1)
+
+    def test_max_hp_cost(self):
+        ui, i, _ = self._find_costed("max_hp")
+        before = ui.player.max_hp
+        ui._commit_enhance_choice(i, animate=False)
+        self.assertAlmostEqual(ui.player.max_hp, before * 0.9)
+        self.assertIn(("max_hp", 0.10), ui.enh_hp_events)
+
+    def test_lose_hp_cost_never_kills(self):
+        ui, i, _ = self._find_costed("lose_hp")
+        ui.player.hp = 5.0
+        ui._commit_enhance_choice(i, animate=False)
+        self.assertGreaterEqual(ui.player.hp, 1.0)
+
+    def test_auto_skips_costed(self):
+        ui, i, _ = self._find_costed("lose_hp")
+        self.assertNotEqual(ui._best_enhance_choice_index(), i)
+
+
+class EliteTests(unittest.TestCase):
+    def test_elite_battle_runs(self):
+        archetypes = {**combat_rules.DEFAULT_UNIT_ARCHETYPES, **combat_rules.ELITE_ARCHETYPES}
+        ui = combat_ui.CombatUI(
+            seed=3, encounter_enemy_count=1, encounter_enemy_types=["WolfElite"],
+            unit_archetypes=archetypes, forced_start_enhance_rolls=0,
+        )
+        ui.running = False
+        if ui.mode == "enhance":
+            ui._end_enhancement_phase_and_start_battle()
+        from combat import _alive_enemies
+        self.assertEqual(_alive_enemies(ui.enemy_rows)[0].max_hp, combat_rules.ELITE_ARCHETYPES["WolfElite"]["max_hp"])
+
+
 if __name__ == "__main__":
     unittest.main()

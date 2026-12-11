@@ -4,7 +4,7 @@ import random
 from pathlib import Path
 
 import pygame as pg
-from combat_rules import BOSS_ARCHETYPES
+from combat_rules import BOSS_ARCHETYPES, ELITE_ARCHETYPES
 from combat_ui import run_enhancement_choices, run_meet_combat
 from dice_rules import throw_dice, throw_dice_forced_total
 from board_draw import (
@@ -135,6 +135,11 @@ COMBAT_UNIT_ARCHETYPES: dict[str, dict[str, float | str]] = {
 ENEMY_UNIT_TYPES = ("Wolf", "Archer")
 ENEMY_UNIT_WEIGHTS: tuple[float, ...] = tuple(2.0 if t == "Wolf" else 1.0 for t in ENEMY_UNIT_TYPES)
 ENEMY_START_COUNT = 12
+# 정예: 시작 적 중 몇 마리를 정예로 바꾼다. 이기면 영웅(HEROIC) 이상 강화 1회를 더 준다.
+ELITE_ENEMY_TYPE = "WolfElite"
+ELITE_TOKEN_COUNT = 2
+ELITE_REWARD_MIN_TIER = 3
+COMBAT_UNIT_ARCHETYPES.update(ELITE_ARCHETYPES)
 ENEMY_ADD_PER_LAP = 0
 
 # 스테이지: 3바퀴를 돌면 캠프에서 준비한 뒤 보스와 싸운다 (docs/redesign-boss-run.md).
@@ -594,6 +599,8 @@ def main(*, fast: bool = False) -> int | None:
     # 내부 루프 적 말(독립 이동): 시작 시 8마리 배치
     blue_tokens: list[int] = [random.randrange(len(inner_path)) for _ in range(ENEMY_START_COUNT)]
     blue_token_types: list[str] = [_random_enemy_unit_type() for _ in blue_tokens]
+    for elite_i in random.sample(range(len(blue_token_types)), min(ELITE_TOKEN_COUNT, len(blue_token_types))):
+        blue_token_types[elite_i] = ELITE_ENEMY_TYPE
     blue_stun_turns: list[int] = [0 for _ in blue_tokens]
     blue_move_queue: list[dict[str, int | str]] = []
     blue_active_token_i: int | None = None
@@ -1096,8 +1103,8 @@ def main(*, fast: bool = False) -> int | None:
             for i in encounter_ids
         ]
         combat_player_profile = dict(COMBAT_PLAYER_PROFILE)
-        max_hp = float(combat_player_profile.get("max_hp", 500.0) or 500.0)
-        combat_player_profile["current_hp"] = max(0.0, min(max_hp, float(board_player_hp)))
+        combat_player_profile["max_hp"] = board_max_hp
+        combat_player_profile["current_hp"] = max(0.0, min(board_max_hp, float(board_player_hp)))
         player_state_out: dict[str, object] = {}
         draw_loading_overlay("Loading...")
         result = run_meet_combat(
@@ -1135,12 +1142,14 @@ def main(*, fast: bool = False) -> int | None:
                 reward_rolls = COMBAT_ENHANCE_ROLLS_BIG_WIN
             else:
                 reward_rolls = COMBAT_ENHANCE_ROLLS_PER_WIN
+            elite_rolls = 1 if ELITE_ENEMY_TYPE in encounter_types else 0
+            reward_rolls += elite_rolls
             if reward_rolls > 0:
                 draw_loading_overlay("Loading...")
                 updated_deck = _run_enh_choices(
                     enhance_rolls=reward_rolls,
-                    min_enhance_tier=0,
-                    min_enhance_tier_rolls=0,
+                    min_enhance_tier=ELITE_REWARD_MIN_TIER if elite_rolls else 0,
+                    min_enhance_tier_rolls=elite_rolls,
                     seed=random.randrange(1 << 30),
                     width=screen_w,
                     height=screen_h,
@@ -1247,12 +1256,19 @@ def main(*, fast: bool = False) -> int | None:
         _restore_board_screen()
 
     def _run_enh_choices(**kwargs):
-        """강화 선택을 돌리고, 넘기기로 모인 회복을 보드 HP에 더한다."""
+        """강화 선택을 돌리고, 넘기기·대가로 바뀐 HP를 보드에 반영한다."""
+        nonlocal board_player_hp, board_max_hp
         res = {}
         lines = run_enhancement_choices(result_out=res, **kwargs)
-        skip_heal = float(res.get("skip_heal_ratio", 0.0))
-        if skip_heal > 0:
-            _heal_board(skip_heal)
+        # 넘기기 회복과 대가 있는 선택지의 HP 대가를 고른 순서대로 보드 HP에 반영한다.
+        for kind, ratio in res.get("hp_events", []):
+            if kind == "heal":
+                _heal_board(ratio)
+            elif kind == "max_hp":
+                board_max_hp = max(1.0, board_max_hp * (1.0 - ratio))
+                board_player_hp = min(board_player_hp, board_max_hp)
+            elif kind == "lose_hp":
+                board_player_hp = max(1.0, board_player_hp - board_max_hp * ratio)
         return lines
 
     def _heal_board(ratio: float) -> None:
@@ -1304,6 +1320,7 @@ def main(*, fast: bool = False) -> int | None:
         nonlocal board_game_over, board_game_over_text, is_charging, is_resolving
         nonlocal combat_template_state
         profile = dict(COMBAT_PLAYER_PROFILE)
+        profile["max_hp"] = board_max_hp
         profile["current_hp"] = max(0.0, min(board_max_hp, float(board_player_hp)))
         player_state_out: dict[str, object] = {}
         draw_loading_overlay("Loading...")
@@ -2040,6 +2057,9 @@ def main(*, fast: bool = False) -> int | None:
 
             blue_draw_centers[i] = (bx, by)
             unit_kind = blue_token_types[i] if 0 <= i < len(blue_token_types) else _random_enemy_unit_type()
+            is_elite = unit_kind == ELITE_ENEMY_TYPE
+            if is_elite:
+                unit_kind = "Wolf"
             unit_img = get_unit_image(unit_kind, draw_size)
             spawn_p = spawn_effect_progress.get(i)
             token_rect = pg.Rect(0, 0, draw_size, draw_size)
@@ -2069,6 +2089,10 @@ def main(*, fast: bool = False) -> int | None:
                 tmp.set_alpha(alpha)
                 screen.blit(tmp, token_rect.topleft)
             else:
+                if is_elite:
+                    pg.draw.circle(
+                        screen, (232, 190, 70), token_rect.center, int(draw_size * 0.58), max(2, draw_size // 14)
+                    )
                 screen.blit(draw_img, token_rect.topleft)
                 if is_stunned_visual:
                     stun_img = get_stun_effect_image(max(16, int(draw_size * 0.92)))
@@ -2262,7 +2286,8 @@ def main(*, fast: bool = False) -> int | None:
         else:
             active_enemy_name = "enemy"
             if blue_active_token_i is not None and 0 <= blue_active_token_i < len(blue_token_types):
-                active_enemy_name = str(blue_token_types[blue_active_token_i])
+                active_kind = str(blue_token_types[blue_active_token_i])
+                active_enemy_name = "Elite Wolf" if active_kind == ELITE_ENEMY_TYPE else active_kind
             if current_phase == "Move":
                 button_text = "Moving..."
             elif current_phase == "PlayerBarricadeBounce":

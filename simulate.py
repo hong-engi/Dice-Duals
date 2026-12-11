@@ -35,9 +35,10 @@ def run_battle(seed: int, enemies: int, types: list[str] | None, rolls: int | No
     kwargs = dict(seed=seed, encounter_enemy_count=enemies)
     if types:
         kwargs["encounter_enemy_types"] = list(types)
-        boss_keys = {k.lower() for k in combat_rules.BOSS_ARCHETYPES}
-        if any(str(t).lower() in boss_keys for t in types):
-            kwargs["unit_archetypes"] = {**combat_rules.DEFAULT_UNIT_ARCHETYPES, **combat_rules.BOSS_ARCHETYPES}
+        extra = {**combat_rules.BOSS_ARCHETYPES, **combat_rules.ELITE_ARCHETYPES}
+        extra_keys = {k.lower() for k in extra}
+        if any(str(t).lower() in extra_keys for t in types):
+            kwargs["unit_archetypes"] = {**combat_rules.DEFAULT_UNIT_ARCHETYPES, **extra}
     if rolls is not None:
         kwargs["forced_start_enhance_rolls"] = rolls
     ui = combat_ui.CombatUI(**kwargs)

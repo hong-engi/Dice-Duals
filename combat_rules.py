@@ -45,6 +45,17 @@ BOSS_ARCHETYPES: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# 보드에 섞여 나오는 정예. 이기면 영웅 이상 강화 1회를 더 준다.
+ELITE_ARCHETYPES: Dict[str, Dict[str, Any]] = {
+    "WolfElite": {
+        "name": "정예 늑대",
+        "max_hp": 500.0,
+        "attack": 100.0,
+        "armor": 70.0,
+        "base": "wolf",
+    },
+}
+
 
 DEFAULT_PLAYER_PROFILE: Dict[str, Any] = {
     "unit_id": "Player",
@@ -131,6 +142,12 @@ def _format_applied_option(result: Dict[str, Any]) -> str:
 # 강화 선택지 칸: 첫 칸 공격 카드, 둘째 칸 방어 카드, 나머지는 자유
 CHOICE_SLOT_CARD_TYPES: Tuple[Optional[str], ...] = ("attack", "defense")
 ENH_SKIP_HEAL_RATIO = 0.15
+# 자유 칸이 "대가 있는 선택지"가 될 확률. 등급이 한 단계 높고 HP 대가가 붙는다 (docs 4.2).
+COSTED_CHOICE_CHANCE = 0.25
+COSTED_CHOICE_COSTS: Tuple[Dict[str, Any], ...] = (
+    {"kind": "max_hp", "ratio": 0.10, "text": "대가: 최대 HP -10%"},
+    {"kind": "lose_hp", "ratio": 0.25, "text": "대가: HP 25% 잃음"},
+)
 
 
 def _choice_family(card: Any, opt: Optional[Dict[str, Any]]) -> Tuple[str, str]:
@@ -829,7 +846,16 @@ class EnhancementRulesMixin:
         used_sigs: set[Tuple[Any, ...]] = set()
         used_families: set[Tuple[str, str]] = set()
 
-        for slot, idx in enumerate(picks):
+        for slot, gacha_idx in enumerate(picks):
+            idx = gacha_idx
+            cost: Optional[Dict[str, Any]] = None
+            if (
+                slot >= len(CHOICE_SLOT_CARD_TYPES)
+                and idx < int(Tier.UNIQUE)
+                and random.random() < COSTED_CHOICE_CHANCE
+            ):
+                idx = gacha_idx + 1
+                cost = dict(random.choice(COSTED_CHOICE_COSTS))
             selected_plan: Optional[Dict[str, Any]] = None
             selected_sig: Optional[Tuple[Any, ...]] = None
             for _ in range(24):
@@ -871,6 +897,8 @@ class EnhancementRulesMixin:
 
                 plan = {
                     "idx": idx,
+                    "gacha_idx": gacha_idx,
+                    "cost": cost,
                     "card": card,
                     "card_index": card_index,
                     "opt": planned_opt,
@@ -927,8 +955,10 @@ class EnhancementRulesMixin:
     def _best_enhance_choice_index(self) -> int:
         if not self.enh_choices:
             return 0
-        best_tier = max(int(p.get("idx", 0)) for p in self.enh_choices)
-        best_indices = [i for i, p in enumerate(self.enh_choices) if int(p.get("idx", 0)) == best_tier]
+        # 자동 강화는 대가 있는 선택지를 고르지 않는다(다른 게 없을 때만).
+        pool = [i for i, p in enumerate(self.enh_choices) if not p.get("cost")] or list(range(len(self.enh_choices)))
+        best_tier = max(int(self.enh_choices[i].get("idx", 0)) for i in pool)
+        best_indices = [i for i in pool if int(self.enh_choices[i].get("idx", 0)) == best_tier]
         return self.rng.choice(best_indices)
 
     def _apply_enhance_choice(self, choice_index: int) -> None:
@@ -941,7 +971,7 @@ class EnhancementRulesMixin:
         tier_idx = int(plan["idx"])
         chosen_card = plan["card"]
 
-        self.enh_gacha.commit_choice(tier_idx)
+        self.enh_gacha.commit_choice(int(plan.get("gacha_idx", tier_idx)))
         tier_str = Tier(tier_idx).name
         applied = self.enh_engine.apply_tier(
             chosen_card,
@@ -967,6 +997,8 @@ class EnhancementRulesMixin:
         if extra:
             self._enh_log(f"보너스: {extra}")
         self._enh_log(f"옵션: {_format_applied_option(applied)}")
+        if plan.get("cost"):
+            self._apply_choice_cost(plan["cost"])
 
         self.enh_roll_index += 1
         if self.enh_roll_index > self.enh_total_rolls:
@@ -979,6 +1011,7 @@ class EnhancementRulesMixin:
         if self.mode != "enhance" or not self.enh_choices:
             return
         self.enh_skip_heal_ratio = float(getattr(self, "enh_skip_heal_ratio", 0.0)) + ENH_SKIP_HEAL_RATIO
+        self.enh_hp_events.append(("heal", ENH_SKIP_HEAL_RATIO))
         player = getattr(self, "player", None)
         if player is not None and getattr(player, "max_hp", 0) > 0:
             player.hp = min(player.max_hp, player.hp + player.max_hp * ENH_SKIP_HEAL_RATIO)
@@ -988,6 +1021,21 @@ class EnhancementRulesMixin:
             self._end_enhancement_phase_and_start_battle()
             return
         self._build_enhancement_choices()
+
+    def _apply_choice_cost(self, cost: Dict[str, Any]) -> None:
+        """대가 있는 선택지의 HP 대가. 보드 쪽은 enh_hp_events로 받아 간다. 대가로 죽지는 않는다."""
+        kind = str(cost.get("kind", ""))
+        ratio = float(cost.get("ratio", 0.0))
+        self.enh_hp_events.append((kind, ratio))
+        self._enh_log(str(cost.get("text", "대가")))
+        player = getattr(self, "player", None)
+        if player is None or getattr(player, "max_hp", 0) <= 0:
+            return
+        if kind == "max_hp":
+            player.max_hp = max(1.0, player.max_hp * (1.0 - ratio))
+            player.hp = min(player.hp, player.max_hp)
+        elif kind == "lose_hp":
+            player.hp = max(1.0, player.hp - player.max_hp * ratio)
 
     def _run_auto_enhance(self) -> None:
         if self.enh_choice_select_anim is not None or self.enh_pending_choice_index is not None:
