@@ -82,14 +82,14 @@
 - 기본 타일 **80×80 px**. 보드 원본 캔버스 **720×720 px**. (사용자: "화질 좋을수록 좋아")
 - 왜 80px인가: 게임 창(1200×820)에서 보드 자리는 약 750px이다. 그 안에 1:1로 들어가는 가장 큰 타일이 80px이라,
   확대 없이 그려서 흐려지거나 픽셀 크기가 들쭉날쭉해질 일이 없다. 32px를 2배로 키우는 것보다 칸마다 그릴 수 있는 디테일이 6배 많다.
-- 픽셀 느낌은 크기 대신 규칙으로 지킨다: 단색 면, 디더링 없음, 안티에일리어싱 없음, **2px 외곽선**, 18색 팔레트.
+- 픽셀 느낌은 크기 대신 규칙으로 지킨다: 단색 면, 디더링 없음, 안티에일리어싱 없음, **2px 외곽선**, 20색 팔레트.
 - 바깥 길: 7×7 테두리, 타일 시작점 `x = 20 + 100·i` (i = 0~6), 칸 사이 20px는 흙길.
 - 안쪽 길: 5×5 테두리, 시작점 `x = 120 + 100·j` (j = 0~4). 바깥 칸과 열이 정확히 맞는다.
 - 가운데 공간 320×320 px (200~520)에 보스 둥지 280×280.
 - 말: 플레이어 56×56, 적 48×48, 바리케이드 80×80.
 - 화면에는 **1배로** 그린다. 창이 작아지면 1/2(40px)로 최근접 축소한 판을 따로 둔다 (선을 2px로 그리는 이유). `smoothscale`은 쓰지 않는다.
 
-### 3.2 팔레트 (18색, 이것 외에는 쓰지 않음)
+### 3.2 팔레트 (20색, 이것 외에는 쓰지 않음)
 
 | 용도 | 색 |
 | --- | --- |
@@ -127,7 +127,7 @@
 ```
 pixel art, exactly 80x80 pixel grid, every pixel a hard square, flat colors only,
 no dithering, no gradients, no anti-aliasing, no blur, 2px dark outline #1A1420,
-light from top-left, top-down view, limited palette of 18 colors:
+light from top-left, top-down view, limited palette of 20 colors:
 #1A1420 #3B2D3A #6B4E3D #9C7350 #C9A26B #5A5F6E #8A8F9C #C3C7CF #4A2F3F #7A4A5C
 #3E7A4A #7FC06A #B8433F #E8795A #6A3F8F #B07AD6 #3F6FB0 #8FD0F0 #E8C34A #F4ECD8,
 transparent background, single board-game tile, centered icon on a square grey stone slab
@@ -158,9 +158,11 @@ transparent background, single board-game tile, centered icon on a square grey s
 
 바닥 프롬프트 (720×720): `pixel art board game map 720x720, dirt ground, two square loops of stone slots
 (outer 7 per side, inner 5 per side), empty slots, 20px dirt lanes, empty clearing in the middle, flat colors,
-no dithering, same 18-color palette`.
+no dithering, same 20-color palette`.
 
 ### 3.5 만드는 법과 게임에 넣는 법
+
+> **준비됨 (2026-12-11):** 맥의 Gemini 웹 일괄 생성으로 만든다. 작업 목록과 프롬프트는 `art-source/board-tiles/`, 실행은 `scripts/gemini-tiles.sh`, 80px 맞춤은 `tools/pixelize.py`. 자세한 순서는 `art-source/board-tiles/README.md`.
 
 1. 이미지 모델로 칸마다 4~8장 뽑고 고른다. 모델이 격자를 정확히 지키지 못하므로
    `tools/pixelize.py`(새로 만듦)로 다듬는다: 가장 가까운 팔레트 색으로 바꾸고, 알파 128 미만은 투명,

@@ -1,0 +1,12 @@
+{
+  "name": "dice-duals-tile-images",
+  "private": true,
+  "description": "Gemini batch helper for Dice-Duals board tiles (copied from Tourne-Sabre tools/effect-images)",
+  "scripts": {
+    "chrome:gemini": "open -na \"Google Chrome\" --args --remote-debugging-port=${GEMINI_PORT:-9222} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --user-data-dir=\"${GEMINI_PROFILE_DIR}\" https://gemini.google.com/app",
+    "gemini": "node gemini-batch.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  }
+}

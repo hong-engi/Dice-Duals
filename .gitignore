@@ -2,3 +2,7 @@
 __pycache__/
 *.py[cod]
 *.DS_Store
+node_modules/
+tools/tile-images/.gemini-profile-*/
+tools/tile-images/.chatgpt-profile/
+tools/tile-images/.batch-claims/
