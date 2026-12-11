@@ -128,6 +128,18 @@ def _format_applied_option(result: Dict[str, Any]) -> str:
 
 
 
+# 강화 선택지 칸: 첫 칸 공격 카드, 둘째 칸 방어 카드, 나머지는 자유
+CHOICE_SLOT_CARD_TYPES: Tuple[Optional[str], ...] = ("attack", "defense")
+ENH_SKIP_HEAL_RATIO = 0.15
+
+
+def _choice_family(card: Any, opt: Optional[Dict[str, Any]]) -> Tuple[str, str]:
+    fam = str((opt or {}).get("family") or (opt or {}).get("id") or "")
+    if fam == "unique":
+        fam = str((opt or {}).get("id") or "")
+    return (str(getattr(card, "type", "")), fam)
+
+
 WOLF_SUMMON_TURNS = 3
 WOLF_ATTACK_RATIO = 0.4
 
@@ -815,14 +827,13 @@ class EnhancementRulesMixin:
         )
         self.enh_choices = []
         used_sigs: set[Tuple[Any, ...]] = set()
+        used_families: set[Tuple[str, str]] = set()
 
-        for idx in picks:
+        for slot, idx in enumerate(picks):
             selected_plan: Optional[Dict[str, Any]] = None
             selected_sig: Optional[Tuple[Any, ...]] = None
             for _ in range(24):
-                card_index = random.randrange(len(self.enh_templates))
-                card = self.enh_templates[card_index]
-                planned_opt = self.enh_engine.preview_option(card, Tier(idx).name, rng=random)
+                card_index, card, planned_opt = self._pick_choice_option(slot, idx, used_families)
                 if planned_opt is None:
                     display = "(옵션 없음)"
                     planned_effects: List[Dict[str, Any]] = []
@@ -879,11 +890,39 @@ class EnhancementRulesMixin:
 
             if selected_plan is not None and selected_sig is not None:
                 used_sigs.add(selected_sig)
+                used_families.add(_choice_family(selected_plan["card"], selected_plan.get("opt")))
                 self.enh_choices.append(selected_plan)
         self.enh_choice_intro_start_ms = self._now_ms()
         self.enh_choice_hover_anim = [0.0 for _ in self.enh_choices]
         self.enh_choice_select_anim = None
         self.enh_pending_choice_index = None
+
+    def _pick_choice_option(
+        self, slot: int, tier_idx: int, used_families: set
+    ) -> Tuple[int, CardState, Optional[Dict[str, Any]]]:
+        """선택지 한 칸의 카드와 옵션을 고른다 (docs/redesign-boss-run.md 4.2).
+
+        첫 칸은 공격 카드, 둘째 칸은 방어 카드, 나머지는 아무 카드. 이미 나온 유형(family)은 피한다.
+        조건을 맞출 수 없으면 조건을 풀어 아무 옵션이나 돌려준다.
+        """
+        wanted = CHOICE_SLOT_CARD_TYPES[slot] if slot < len(CHOICE_SLOT_CARD_TYPES) else None
+        indices = list(range(len(self.enh_templates)))
+        random.shuffle(indices)
+        if wanted is not None:
+            matching = [i for i in indices if str(self.enh_templates[i].type) == wanted]
+            indices = matching + [i for i in indices if i not in matching]
+        tier_name = Tier(tier_idx).name
+        for i in indices:
+            card = self.enh_templates[i]
+            opts = [
+                o for o in self.enh_engine.valid_options_for_tier(card, tier_name)
+                if _choice_family(card, o) not in used_families
+            ]
+            if opts:
+                return i, card, random.choice(opts)
+        i = indices[0]
+        card = self.enh_templates[i]
+        return i, card, self.enh_engine.preview_option(card, tier_name, rng=random)
 
     def _best_enhance_choice_index(self) -> int:
         if not self.enh_choices:
@@ -929,6 +968,21 @@ class EnhancementRulesMixin:
             self._enh_log(f"보너스: {extra}")
         self._enh_log(f"옵션: {_format_applied_option(applied)}")
 
+        self.enh_roll_index += 1
+        if self.enh_roll_index > self.enh_total_rolls:
+            self._end_enhancement_phase_and_start_battle()
+            return
+        self._build_enhancement_choices()
+
+    def _skip_enhance_choice(self) -> None:
+        """강화를 넘기고 HP를 회복한다(보드 쪽은 enh_skip_heal_ratio로 받아 간다)."""
+        if self.mode != "enhance" or not self.enh_choices:
+            return
+        self.enh_skip_heal_ratio = float(getattr(self, "enh_skip_heal_ratio", 0.0)) + ENH_SKIP_HEAL_RATIO
+        player = getattr(self, "player", None)
+        if player is not None and getattr(player, "max_hp", 0) > 0:
+            player.hp = min(player.max_hp, player.hp + player.max_hp * ENH_SKIP_HEAL_RATIO)
+        self._enh_log(f"넘기기: HP {int(ENH_SKIP_HEAL_RATIO * 100)}% 회복")
         self.enh_roll_index += 1
         if self.enh_roll_index > self.enh_total_rolls:
             self._end_enhancement_phase_and_start_battle()

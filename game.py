@@ -1137,7 +1137,7 @@ def main(*, fast: bool = False) -> int | None:
                 reward_rolls = COMBAT_ENHANCE_ROLLS_PER_WIN
             if reward_rolls > 0:
                 draw_loading_overlay("Loading...")
-                updated_deck = run_enhancement_choices(
+                updated_deck = _run_enh_choices(
                     enhance_rolls=reward_rolls,
                     min_enhance_tier=0,
                     min_enhance_tier_rolls=0,
@@ -1228,7 +1228,7 @@ def main(*, fast: bool = False) -> int | None:
     def _board_enhance(rolls: int, min_tier: int) -> None:
         nonlocal deck_preview_lines, combat_template_state
         draw_loading_overlay("Loading...")
-        updated_deck = run_enhancement_choices(
+        updated_deck = _run_enh_choices(
             enhance_rolls=rolls,
             min_enhance_tier=min_tier,
             min_enhance_tier_rolls=rolls if min_tier > 0 else 0,
@@ -1245,6 +1245,15 @@ def main(*, fast: bool = False) -> int | None:
         if updated_deck:
             deck_preview_lines = list(updated_deck)
         _restore_board_screen()
+
+    def _run_enh_choices(**kwargs):
+        """강화 선택을 돌리고, 넘기기로 모인 회복을 보드 HP에 더한다."""
+        res = {}
+        lines = run_enhancement_choices(result_out=res, **kwargs)
+        skip_heal = float(res.get("skip_heal_ratio", 0.0))
+        if skip_heal > 0:
+            _heal_board(skip_heal)
+        return lines
 
     def _heal_board(ratio: float) -> None:
         nonlocal board_player_hp
@@ -1340,7 +1349,7 @@ def main(*, fast: bool = False) -> int | None:
         if landed_cell == ABILITY_T2_ENHANCE_CELL_1B:
             gain_rolls = t2_plus_counter
             draw_loading_overlay("Loading...")
-            updated_deck = run_enhancement_choices(
+            updated_deck = _run_enh_choices(
                 enhance_rolls=gain_rolls,
                 min_enhance_tier=COMBAT_T2_PLUS_TIER,
                 min_enhance_tier_rolls=gain_rolls,

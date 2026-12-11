@@ -227,6 +227,7 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
         self.enh_gacha: Optional[EnhanceGacha] = None
         self.enh_total_rolls = 0
         self.enh_roll_index = 1
+        self.enh_skip_heal_ratio = 0.0
         self.enh_choices: List[Dict[str, Any]] = []
         self.enh_choice_intro_start_ms = float(pygame.time.get_ticks())
         self.enh_choice_hover_anim: List[float] = []
@@ -578,6 +579,9 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
         self._apply_enhance_choice(idx)
         if self.mode == "enhance" and self.enh_auto and self.enh_choice_select_anim is None:
             self._run_auto_enhance()
+
+    def _enh_skip_rect(self) -> pygame.Rect:
+        return pygame.Rect(self.width // 2 - 120, self.height - 52, 240, 38)
 
     def _enh_log_collapsed_rect(self) -> pygame.Rect:
         return pygame.Rect(18, self.height - 46, 118, 30)
@@ -962,6 +966,10 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
 
         if collapsed.collidepoint(pos):
             self._toggle_enh_log_panel()
+            return
+
+        if self.enh_choices and self._enh_skip_rect().collidepoint(pos):
+            self._skip_enhance_choice()
             return
 
         rects = self._enhance_choice_rects()
@@ -2137,6 +2145,14 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
             draw_rect = rect.move(0, y_offset)
             self.screen.blit(tile, draw_rect.topleft)
 
+        if self.enh_choices and selected_idx is None:
+            skip_rect = self._enh_skip_rect()
+            hov = skip_rect.collidepoint(pygame.mouse.get_pos())
+            pygame.draw.rect(self.screen, (70, 92, 74) if hov else (48, 62, 52), skip_rect, border_radius=8)
+            pygame.draw.rect(self.screen, (150, 200, 160), skip_rect, 2, border_radius=8)
+            skip_txt = self.font.render("넘기기 (HP 15% 회복)", True, (225, 240, 228))
+            self.screen.blit(skip_txt, skip_txt.get_rect(center=skip_rect.center))
+
         log_panel = self._enh_log_collapsed_rect()
         pygame.draw.rect(self.screen, PANEL, log_panel, border_radius=10)
         pygame.draw.rect(self.screen, BORDER, log_panel, width=2, border_radius=10)
@@ -2808,8 +2824,10 @@ def run_enhancement_choices(
     template_state_out: Optional[List[Dict[str, Any]]] = None,
     enhance_gacha_state: Optional[Dict[str, Any]] = None,
     enhance_gacha_state_out: Optional[Dict[str, Any]] = None,
+    result_out: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
-    """강화 선택 페이즈만 실행하고, 덱 요약 라인을 반환한다."""
+    """강화 선택 페이즈만 실행하고, 덱 요약 라인을 반환한다.
+    result_out에는 넘기기로 모인 회복 비율(skip_heal_ratio)을 담는다."""
     ui = CombatUI(
         width=width,
         height=height,
@@ -2824,6 +2842,8 @@ def run_enhancement_choices(
         initial_enhance_gacha_state=enhance_gacha_state,
     )
     ui.run(quit_on_exit=False, stop_on_enhance_complete=True)
+    if result_out is not None:
+        result_out["skip_heal_ratio"] = float(ui.enh_skip_heal_ratio)
     if template_state_out is not None:
         template_state_out.clear()
         template_state_out.extend(ui.export_template_state())
