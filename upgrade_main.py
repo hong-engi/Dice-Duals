@@ -94,7 +94,8 @@ class EnhanceGacha:
     def _sample_index(self, probs: List[float]) -> int:
         r = random.random()
         acc = 0.0
-        idx = 0
+        # 부동소수 합이 1보다 살짝 작아 r이 끝까지 안 걸리면, 확률이 있는 가장 높은 등급으로 본다.
+        idx = max((i for i, p in enumerate(probs) if p > 0), default=0)
         for i, p in enumerate(probs):
             acc += p
             if r <= acc:
