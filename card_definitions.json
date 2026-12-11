@@ -789,13 +789,13 @@
           },
           {
             "id": "def_temp_arm_20",
-            "display": "일시적으로 방어력 20%를 얻는다",
+            "display": "일시적으로 갑옷 200%를 얻는다",
             "effects": [
               {
                 "type": "effect.additive",
                 "effect": "temp_armor",
                 "field": "ratio",
-                "value": 0.2
+                "value": 2.0
               }
             ]
           },

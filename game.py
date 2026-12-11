@@ -87,6 +87,8 @@ ABILITY_BARRICADE_CELL_1B = 7
 ABILITY_T2_ENHANCE_CELL_1B = 13
 ABILITY_REMOVE_CELL_1B = 19
 COMBAT_START_HAND = 4.0
+ROLL_SIGMA = 1.2
+CHARGED_ROLL_SIGMA = 0.5
 COMBAT_PRE_GAME_ENHANCE_ROLLS = 10
 COMBAT_MEET_ENHANCE_ROLLS = 0
 COMBAT_ENHANCE_ROLLS_PER_KILL = 3
@@ -623,6 +625,8 @@ def main(*, fast: bool = False) -> int | None:
     board_game_over_text = ""
     skip_confirm_armed = False
     t2_plus_counter = 1
+    # 전투에서 모은 충전 포인트. 굴림 1번에 1개를 써서 합계가 게이지 쪽으로 더 몰린다.
+    board_charge_points = 0
     t2_plus_banner_until_ms = 0
     t2_plus_banner_text = ""
     deck_panel_open = False
@@ -1050,7 +1054,7 @@ def main(*, fast: bool = False) -> int | None:
     def _start_meet_combat(new_meets: set[int], now_ms: int) -> bool:
         nonlocal current_phase, phase_timer_start_ms, screen
         nonlocal current_meeting_blue_ids, meet_banner_until_ms
-        nonlocal board_game_over, board_game_over_text
+        nonlocal board_game_over, board_game_over_text, board_charge_points
         nonlocal is_charging, is_resolving, current_gauge, gauge_dir
         nonlocal blue_remove_effects, pending_remove_token_ids, blue_remove_return_phase
         nonlocal blue_remove_duration_ms
@@ -1093,6 +1097,7 @@ def main(*, fast: bool = False) -> int | None:
         )
         if "hp" in player_state_out:
             board_player_hp = max(0.0, float(player_state_out["hp"]))
+        board_charge_points += int(player_state_out.get("board_charge", 0) or 0)
 
         # 전투 UI가 display mode를 바꾸므로 보드 화면을 복구한다.
         screen = pg.display.set_mode((screen_w, screen_h))
@@ -1378,7 +1383,11 @@ def main(*, fast: bool = False) -> int | None:
             ):
                 is_charging = False
                 charge_ratio = min(max(current_gauge / max_gauge, 0.0), 1.0)
-                final_dice1, final_dice2, last_total, last_is_double = throw_dice(charge_ratio)
+                roll_sigma = ROLL_SIGMA
+                if board_charge_points > 0:
+                    board_charge_points -= 1
+                    roll_sigma = CHARGED_ROLL_SIGMA
+                final_dice1, final_dice2, last_total, last_is_double = throw_dice(charge_ratio, sigma=roll_sigma)
                 LAST_ROLL_RESULT = {
                     "dice1": final_dice1,
                     "dice2": final_dice2,
@@ -2125,6 +2134,8 @@ def main(*, fast: bool = False) -> int | None:
                     button_text = "Release"
                 else:
                     button_text = "Roll Dice"
+                if board_charge_points > 0:
+                    button_text += f" (충전 {board_charge_points})"
             button_font = font_button
         draw_button(
             screen,

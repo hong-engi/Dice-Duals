@@ -435,6 +435,8 @@ class CombatRuntime:
     on_hit_bleed_turns: float = 0.0
     on_hit_draw_cards: float = 0.0
     on_hit_frenzy_ratio: float = 0.0
+    wolf_turns: int = 0
+    barricade_blocks: int = 0
 
     def clear_round_buffs(self) -> None:
         self.temp_armor_bonus = 0.0

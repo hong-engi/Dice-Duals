@@ -116,6 +116,10 @@ def _format_applied_option(result: Dict[str, Any]) -> str:
 
 
 
+WOLF_SUMMON_TURNS = 3
+WOLF_ATTACK_RATIO = 0.4
+
+
 class BattleRulesMixin:
     """턴 진행, 공격/방어 판정, 적 턴, 승패 판정."""
 
@@ -193,6 +197,8 @@ class BattleRulesMixin:
             "hp": float(max(0.0, self.player.hp)),
             "max_hp": float(max(1.0, self.player.max_hp)),
             "shield": float(max(0.0, self.player.state.shield)),
+            # 전투에서 모은 자원은 보드의 충전 포인트가 된다.
+            "board_charge": int(max(0, self.rt.resource)),
         }
 
     def export_enhance_gacha_state(self) -> Dict[str, Any]:
@@ -314,6 +320,7 @@ class BattleRulesMixin:
             self._spawn_card_use_animation(card, src_rect)
         self.selected_card_index = None
         self._gain_resource(card)
+        self._apply_summon_effect(card)
 
         if card.type == "attack":
             self._prepare_attack(card)
@@ -328,7 +335,39 @@ class BattleRulesMixin:
         gain = _chance_count(float(card.stats.get("resource", 0.0) or 0.0), self.rng)
         if gain > 0:
             self.rt.resource += gain
-            self.log(f"자원 +{gain} (현재 {self.rt.resource})")
+            self.log(f"충전 +{gain} (보드에서 굴림 조절, 현재 {self.rt.resource})")
+
+    def _apply_summon_effect(self, card: CardState) -> None:
+        """늑대: 몇 턴 동안 내 턴 끝에 대신 공격. 바리케이드: 다음 적 공격 1회 완전 방어."""
+        unit = card.effects.get("summon_unit")
+        if unit == "wolf":
+            self.rt.wolf_turns = max(int(self.rt.wolf_turns), WOLF_SUMMON_TURNS)
+            self.log(f"늑대 소환: {self.rt.wolf_turns}턴 동안 내 턴 끝에 공격")
+        elif unit == "barricade":
+            self.rt.barricade_blocks = int(self.rt.barricade_blocks) + 1
+            self.log(f"바리케이드: 다음 적 공격 {self.rt.barricade_blocks}회 막음")
+
+    def _wolf_phase(self) -> None:
+        if int(self.rt.wolf_turns) <= 0:
+            return
+        alive = _alive_enemies(self.enemy_rows)
+        if alive:
+            target = self.rng.choice(alive)
+            rect_before = self._enemy_rect_for(target)
+            raw = max(0.0, float(self.player.attack.power)) * WOLF_ATTACK_RATIO
+            dealt = _deal_damage(target, raw, ignore_defense=False)
+            self.log(f"늑대 공격 -> {target.name} {dealt:.1f}")
+            if not target.is_alive:
+                self._spawn_enemy_remove_effect(target, rect_before)
+                self.log(f"{target.name} 처치!")
+        self.rt.wolf_turns = int(self.rt.wolf_turns) - 1
+
+    def _enemy_hits_player(self, enemy: Enemy) -> float:
+        if int(self.rt.barricade_blocks) > 0:
+            self.rt.barricade_blocks = int(self.rt.barricade_blocks) - 1
+            self.log(f"바리케이드가 {enemy.name}의 공격을 막음")
+            return 0.0
+        return self._enemy_attack_with_animation(enemy, self.player)
 
     def _in_range_enemies(self, attack_range: int) -> List[Enemy]:
         out: List[Enemy] = []
@@ -484,6 +523,9 @@ class BattleRulesMixin:
             return
 
         self.selected_card_index = None
+        self._wolf_phase()
+        if self._check_end():
+            return
         p_bleed = _tick_bleed(self.player)
         if p_bleed > 0:
             self.log(f"플레이어 출혈 피해 {p_bleed:.1f}")
@@ -552,7 +594,7 @@ class BattleRulesMixin:
                             dealt = self._enemy_attack_with_animation(e, target)
                             self.log(f"{e.name} 광란 오인공격 -> {target.name} {dealt:.1f}")
                         elif can_hit_player:
-                            dealt = self._enemy_attack_with_animation(e, self.player)
+                            dealt = self._enemy_hits_player(e)
                             self.log(f"{e.name} 공격 -> 플레이어 {dealt:.1f}")
                             if self.player.is_alive:
                                 self._trigger_on_hit_reactions(e)
@@ -562,7 +604,7 @@ class BattleRulesMixin:
                             )
                     else:
                         if can_hit_player:
-                            dealt = self._enemy_attack_with_animation(e, self.player)
+                            dealt = self._enemy_hits_player(e)
                             self.log(f"{e.name} 공격 -> 플레이어 {dealt:.1f}")
                             if self.player.is_alive:
                                 self._trigger_on_hit_reactions(e)

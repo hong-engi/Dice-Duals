@@ -1178,7 +1178,7 @@ class CombatUI(BattleRulesMixin, EnhancementRulesMixin):
             if dist is not None:
                 lines.append(f"거리 {dist}")
         if kind == "Player":
-            lines.append(f"자원 {self.rt.resource}")
+            lines.append(f"충전 +{self.rt.resource}")
 
         bleed_turns = int(max(0, unit.state.tags.get("bleed_turns", 0)))
         bleed_dmg = float(max(0.0, unit.state.tags.get("bleed_damage", 0.0)))
