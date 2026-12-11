@@ -13,6 +13,18 @@ from enum import IntEnum
 from typing import Any, Dict, Optional, List, Tuple
 
 
+def _resolve_data_path(path: str | os.PathLike) -> Path:
+    """상대 경로가 현재 폴더에 없으면 이 파일(cards.py)이 있는 폴더 기준으로 찾는다.
+
+    다른 폴더에서 `python path/to/game.py`로 실행해도 cards.json,
+    card_definitions.json을 제대로 읽도록 하기 위함.
+    """
+    p = Path(path)
+    if p.is_absolute() or p.exists():
+        return p
+    return Path(__file__).resolve().parent / p
+
+
 class Tier(IntEnum):
     COMMON = 0
     RARE = 1
@@ -729,6 +741,7 @@ class EnhancementEngine:
 
     @staticmethod
     def load(path: str) -> "EnhancementEngine":
+        path = _resolve_data_path(path)
         with open(path, "r", encoding="utf-8") as f:
             return EnhancementEngine(json.load(f))
 
@@ -1348,6 +1361,7 @@ def _normalize_card_dict(cd: Dict[str, Any]) -> CardState:
 
 
 def load_cards(path: str = "cards.json") -> List[CardState]:
+    path = _resolve_data_path(path)
     if not os.path.exists(path):
         data = {
             "cards": [
