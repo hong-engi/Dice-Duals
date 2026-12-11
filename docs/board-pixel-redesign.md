@@ -79,12 +79,15 @@
 
 ### 3.1 크기와 격자
 
-- 기본 타일 **32×32 px**. 보드 원본 캔버스 **288×288 px**.
-- 바깥 길: 7×7 테두리, 타일 시작점 `x = 8 + 40·i` (i = 0~6), 칸 사이 8px는 흙길.
-- 안쪽 길: 5×5 테두리, 시작점 `x = 48 + 40·j` (j = 0~4). 바깥 칸과 열이 정확히 맞는다.
-- 가운데 공간 112×112 px (88~200)에 보스 둥지.
-- 말: 플레이어 24×24, 적 20×20, 바리케이드 32×32.
-- 화면에 그릴 때는 **정수배로만** 키운다 (×2 = 576, ×3 = 864). 남는 여백은 배경색으로 채운다. `smoothscale`은 쓰지 않는다.
+- 기본 타일 **80×80 px**. 보드 원본 캔버스 **720×720 px**. (사용자: "화질 좋을수록 좋아")
+- 왜 80px인가: 게임 창(1200×820)에서 보드 자리는 약 750px이다. 그 안에 1:1로 들어가는 가장 큰 타일이 80px이라,
+  확대 없이 그려서 흐려지거나 픽셀 크기가 들쭉날쭉해질 일이 없다. 32px를 2배로 키우는 것보다 칸마다 그릴 수 있는 디테일이 6배 많다.
+- 픽셀 느낌은 크기 대신 규칙으로 지킨다: 단색 면, 디더링 없음, 안티에일리어싱 없음, **2px 외곽선**, 18색 팔레트.
+- 바깥 길: 7×7 테두리, 타일 시작점 `x = 20 + 100·i` (i = 0~6), 칸 사이 20px는 흙길.
+- 안쪽 길: 5×5 테두리, 시작점 `x = 120 + 100·j` (j = 0~4). 바깥 칸과 열이 정확히 맞는다.
+- 가운데 공간 320×320 px (200~520)에 보스 둥지 280×280.
+- 말: 플레이어 56×56, 적 48×48, 바리케이드 80×80.
+- 화면에는 **1배로** 그린다. 창이 작아지면 1/2(40px)로 최근접 축소한 판을 따로 둔다 (선을 2px로 그리는 이유). `smoothscale`은 쓰지 않는다.
 
 ### 3.2 팔레트 (18색, 이것 외에는 쓰지 않음)
 
@@ -108,12 +111,12 @@
 
 | 시트 | 크기 | 내용 | 프레임 |
 | --- | --- | --- | --- |
-| `board_base.png` | 288×288 | 흙 바닥, 흙길, 빈 돌 자리 (아이콘 없이) | 1 |
-| `tiles_outer.png` | 32×32 × 14행 | 2.1의 바깥 칸 14종 | 칸마다 1~4 |
-| `tiles_inner.png` | 32×32 × 4행 | 둥지, 늪, 사냥 표지, 길목 | 1~2 |
-| `nest.png` | 112×112 × 3 | 보스 둥지 잠듦 / 꿈틀 / 깨어남 | 3 (단계) |
-| `tokens.png` | 24×24 | 플레이어, 늑대, 궁수, 마법사, 늑대 우두머리 | 걷기 2 |
-| `fx.png` | 32×32 | 바리케이드, 기절 별, 추방 연기, 충전 불꽃 | 4 |
+| `board_base.png` | 720×720 | 흙 바닥, 흙길, 빈 돌 자리 (아이콘 없이) | 1 |
+| `tiles_outer.png` | 80×80 × 14행 | 2.1의 바깥 칸 14종 | 칸마다 1~4 |
+| `tiles_inner.png` | 80×80 × 4행 | 둥지, 늪, 사냥 표지, 길목 | 1~2 |
+| `nest.png` | 280×280 × 3 | 보스 둥지 잠듦 / 꿈틀 / 깨어남 | 3 (단계) |
+| `tokens.png` | 56×56 (적 48×48) | 플레이어, 늑대, 궁수, 마법사, 늑대 우두머리 | 걷기 2 |
+| `fx.png` | 80×80 | 바리케이드, 기절 별, 추방 연기, 충전 불꽃 | 4 |
 
 움직임은 가볍게만: 휴식 칸 모닥불 4프레임, 충전 칸 번개 2프레임, 망루 깃발 2프레임, 강화 제단 반짝임 4프레임. 8fps.
 
@@ -122,8 +125,8 @@
 공통 머리말 (모든 프롬프트 앞에 붙임):
 
 ```
-pixel art, exactly 32x32 pixel grid, every pixel a hard square, flat colors only,
-no dithering, no gradients, no anti-aliasing, no blur, 1px dark outline #1A1420,
+pixel art, exactly 80x80 pixel grid, every pixel a hard square, flat colors only,
+no dithering, no gradients, no anti-aliasing, no blur, 2px dark outline #1A1420,
 light from top-left, top-down view, limited palette of 18 colors:
 #1A1420 #3B2D3A #6B4E3D #9C7350 #C9A26B #5A5F6E #8A8F9C #C3C7CF #4A2F3F #7A4A5C
 #3E7A4A #7FC06A #B8433F #E8795A #6A3F8F #B07AD6 #3F6FB0 #8FD0F0 #E8C34A #F4ECD8,
@@ -153,23 +156,23 @@ transparent background, single board-game tile, centered icon on a square grey s
 | 사냥 표지 (안쪽) | `gold crosshair mark on a dark red-purple slab` |
 | 길목 (안쪽) | `red crossed claws mark on a dark red-purple slab` |
 
-바닥 프롬프트 (288×288): `pixel art board game map 288x288, dirt ground, two square loops of stone slots
-(outer 7 per side, inner 5 per side), empty slots, 8px dirt lanes, empty clearing in the middle, flat colors,
+바닥 프롬프트 (720×720): `pixel art board game map 720x720, dirt ground, two square loops of stone slots
+(outer 7 per side, inner 5 per side), empty slots, 20px dirt lanes, empty clearing in the middle, flat colors,
 no dithering, same 18-color palette`.
 
 ### 3.5 만드는 법과 게임에 넣는 법
 
 1. 이미지 모델로 칸마다 4~8장 뽑고 고른다. 모델이 격자를 정확히 지키지 못하므로
    `tools/pixelize.py`(새로 만듦)로 다듬는다: 가장 가까운 팔레트 색으로 바꾸고, 알파 128 미만은 투명,
-   32×32로 최근접 축소, 팔레트 밖 색이 있으면 경고. 마지막 손질은 Aseprite 같은 도트 편집기에서.
+   80×80으로 최근접 축소, 팔레트 밖 색이 있으면 경고. 마지막 손질은 Aseprite 같은 도트 편집기에서.
 2. 시트 규칙: 한 행이 한 칸 종류, 열이 프레임. 옆에 `tiles_outer.json`
    (`{"rest": {"row": 9, "frames": 4, "fps": 8}, ...}`)를 둔다.
 3. 게임 쪽 (`board_draw.py`에 추가):
-   - `load_pixel_board(scale)`가 시트를 읽어 `pygame.transform.scale`(최근접)로 정수배 키운 뒤 칸별 Surface 목록을 돌려준다.
+   - `load_pixel_board(scale)`가 시트를 읽어 칸별 Surface 목록을 돌려준다. 기본은 1배, 작은 창에서는 `pygame.transform.scale`(최근접)로 1/2.
    - 칸 좌표는 그림에서 찍은 `BOARD_PATH_ORIGINAL` 대신 3.1의 격자 공식으로 계산한다. 그래서 그림을 바꿔도 좌표를 다시 찍을 필요가 없다.
    - 칸 종류는 `BOARD_LAYOUT = ["start", "charge", "whetstone", ...]` 한 줄로 두고, 효과 처리와 그림이 같은 목록을 본다.
    - 기존 그림은 `--legacy-board` 옵션으로 남겨 두고, 새 그림이 준비되면 기본을 바꾼다.
-4. 확인: 화면 없이 보드를 PNG로 저장하는 스크립트로 1배, 2배, 3배를 찍어 보고, 칸 경계와 아이콘이 읽히는지 본다.
+4. 확인: 화면 없이 보드를 PNG로 저장하는 스크립트로 1배와 1/2배를 찍어 보고, 칸 경계와 아이콘이 읽히는지 본다.
 
 ## 4. 구현 순서 (제안)
 
@@ -184,4 +187,4 @@ no dithering, same 18-color palette`.
 
 - 덫처럼 고를 수 없는 위험 칸을 둘지, 아니면 들어갈지 묻는 칸으로 할지.
 - 안쪽 길 효과를 처음부터 넣을지, 바깥 칸이 자리 잡은 뒤에 넣을지.
-- 타일 크기 32px (지금 계획)와 16px 중 어느 쪽. 16px는 더 옛날 게임 느낌이지만 아이콘이 덜 읽힌다.
+- (정함) 타일 크기: 80px. 사용자가 화질 높은 쪽을 골랐다.
