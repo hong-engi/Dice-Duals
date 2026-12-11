@@ -91,9 +91,12 @@ ABILITY_REMOVE_CELL_1B = 19
 COMBAT_START_HAND = 4.0
 ROLL_SIGMA = 1.2
 CHARGED_ROLL_SIGMA = 0.5
-COMBAT_PRE_GAME_ENHANCE_ROLLS = 10
+COMBAT_PRE_GAME_ENHANCE_ROLLS = 5
 COMBAT_MEET_ENHANCE_ROLLS = 0
-COMBAT_ENHANCE_ROLLS_PER_KILL = 3
+# 전투 보상: 이기면 2회, 적 3마리 이상이면 3회 (적 수만큼 주던 방식에서 바꿈)
+COMBAT_ENHANCE_ROLLS_PER_WIN = 2
+COMBAT_ENHANCE_ROLLS_BIG_WIN = 3
+COMBAT_BIG_WIN_ENEMIES = 3
 COMBAT_T2_PLUS_TIER = 2
 COMBAT_MAX_ENCOUNTER_ENEMIES = 4
 STUN_SPIN_CYCLE_MS = 4500.0
@@ -128,7 +131,8 @@ COMBAT_UNIT_ARCHETYPES: dict[str, dict[str, float | str]] = {
     "Archer": {"name": "궁수", "max_hp": 150.0, "attack": 100.0, "armor": 30.0},
     "Mage": {"name": "마법사", "max_hp": 100.0, "attack": 150.0, "armor": 20.0},
 }
-ENEMY_UNIT_TYPES = tuple(COMBAT_UNIT_ARCHETYPES.keys())
+# 1스테이지에는 늑대와 궁수만 나온다. 마법사는 2스테이지부터 (docs/redesign-boss-run.md 2.2).
+ENEMY_UNIT_TYPES = ("Wolf", "Archer")
 ENEMY_UNIT_WEIGHTS: tuple[float, ...] = tuple(2.0 if t == "Wolf" else 1.0 for t in ENEMY_UNIT_TYPES)
 ENEMY_START_COUNT = 12
 ENEMY_ADD_PER_LAP = 0
@@ -1125,7 +1129,12 @@ def main(*, fast: bool = False) -> int | None:
 
         if result is True:
             remove_targets = [i for i in encounter_ids if 0 <= i < len(blue_tokens)]
-            reward_rolls = max(0, len(remove_targets) * COMBAT_ENHANCE_ROLLS_PER_KILL)
+            if not remove_targets:
+                reward_rolls = 0
+            elif len(remove_targets) >= COMBAT_BIG_WIN_ENEMIES:
+                reward_rolls = COMBAT_ENHANCE_ROLLS_BIG_WIN
+            else:
+                reward_rolls = COMBAT_ENHANCE_ROLLS_PER_WIN
             if reward_rolls > 0:
                 draw_loading_overlay("Loading...")
                 updated_deck = run_enhancement_choices(

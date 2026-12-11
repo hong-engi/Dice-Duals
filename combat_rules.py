@@ -37,7 +37,7 @@ DEFAULT_UNIT_ARCHETYPES: Dict[str, Dict[str, Any]] = {
 BOSS_ARCHETYPES: Dict[str, Dict[str, Any]] = {
     "WolfAlpha": {
         "name": "늑대 우두머리",
-        "max_hp": 1200.0,
+        "max_hp": 1000.0,
         "attack": 80.0,
         "armor": 40.0,
         "base": "wolf",
