@@ -4,7 +4,6 @@ import random
 from pathlib import Path
 
 import pygame as pg
-from combat_ui import run_enhancement_choices, run_meet_combat
 
 
 # Theme
@@ -82,15 +81,15 @@ MEET_PAIRS_1B: list[tuple[int, int]] = [
     (20, 13), (21, 14), (22, 15), (23, 16), (24, 1),
 ]
 MEET_PAIRS_0B: set[tuple[int, int]] = {(p - 1, b - 1) for p, b in MEET_PAIRS_1B}
-ABILITY_STUN_CELL_1B = 4
-ABILITY_ADD_BLUE_CELL_1B = 6
-ABILITY_BARRICADE_CELL_1B = 7
-ABILITY_T2_ENHANCE_CELL_1B = 13
-ABILITY_REMOVE_CELL_1B = 19
+ABILITY_STUN_CELL_1B = 0
+ABILITY_ADD_BLUE_CELL_1B = 0
+ABILITY_BARRICADE_CELL_1B = 0
+ABILITY_T2_ENHANCE_CELL_1B = 0
+ABILITY_REMOVE_CELL_1B = 0
 COMBAT_START_HAND = 4.0
-COMBAT_PRE_GAME_ENHANCE_ROLLS = 1000
+COMBAT_PRE_GAME_ENHANCE_ROLLS = 0
 COMBAT_MEET_ENHANCE_ROLLS = 0
-COMBAT_ENHANCE_ROLLS_PER_KILL = 3
+COMBAT_ENHANCE_ROLLS_PER_KILL = 0
 COMBAT_T2_PLUS_TIER = 2
 COMBAT_MAX_ENCOUNTER_ENEMIES = 8
 STUN_SPIN_CYCLE_MS = 4500.0
@@ -126,8 +125,8 @@ COMBAT_UNIT_ARCHETYPES: dict[str, dict[str, float | str]] = {
 }
 ENEMY_UNIT_TYPES = tuple(COMBAT_UNIT_ARCHETYPES.keys())
 ENEMY_UNIT_WEIGHTS: tuple[float, ...] = tuple(2.0 if t == "Wolf" else 1.0 for t in ENEMY_UNIT_TYPES)
-ENEMY_START_COUNT = 50
-ENEMY_ADD_PER_LAP = 8
+ENEMY_START_COUNT = 0
+ENEMY_ADD_PER_LAP = 0
 ENEMY_ANIM_REFERENCE_COUNT = 5
 ENEMY_ANIM_BASE_MULTIPLIER = 2.0
 ENEMY_SUMMON_BASE_MS = 560
@@ -142,6 +141,22 @@ AURA_DOWNSCALE = 0.28
 _AURA_TEXTURE_CACHE: pg.Surface | None = None
 _AURA_PATCH_CACHE: dict[tuple[int, int], pg.Surface] = {}
 _AURA_RUN_VARIANT_SEED = random.randrange(1 << 30)
+
+
+def run_enhancement_choices(*args, **kwargs) -> list[str]:
+    # Card enhancement is removed in simple dice mode.
+    return ["단순 주사위 모드", "카드/강화 시스템 비활성화됨"]
+
+
+def run_meet_combat(*args, **kwargs) -> bool:
+    # Combat is removed in simple dice mode. Keep player hp unchanged.
+    player_state_out = kwargs.get("player_state_out")
+    player_profile = kwargs.get("player_profile")
+    if isinstance(player_state_out, dict) and isinstance(player_profile, dict):
+        current_hp = player_profile.get("current_hp")
+        if current_hp is not None:
+            player_state_out["hp"] = float(current_hp)
+    return True
 
 
 def roll_weighted_total(charge_ratio: float, sigma: float = 1.2) -> int:
